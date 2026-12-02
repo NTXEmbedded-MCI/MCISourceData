@@ -1,0 +1,126 @@
+/* Shell-wide styles: design tokens, the fixed 1024×600 HMI frame, and the few shared building blocks
+   every screen uses (cards, labels, rows, badges). Colours follow the FloBoy Interface Standards Guide v4.0.
+   Speed rules for the HMI's processor: no hover or pressed looks, no transitions, no shadows, and as few
+   elements per screen as the content allows. */
+:root {
+  /* Structure — black is for navigation / header only (guide §3, §3.3) */
+  --nav-bg: #000000;
+  --nav-active: #FFFFFF;
+  --nav-inactive: #B2B4B3;
+  --nav-sub1: #1A1A1A;        /* open submenu (sidebar is not in the guide — darker steps of the nav black) */
+  --nav-sub2: #262626;        /* open sub-submenu */
+  --nav-sub3: #333333;
+  --nav-press: rgba(255, 255, 255, 0.10);
+  --nav-bg-alt: #111111;      /* sidebar and its slide-out only — the header stays pure black */
+
+  /* Action / interactive — blue is for things you can tap (guide §3.2) */
+  --action: #00468B;
+  --action-hover: #002D5B;
+  --action-muted: #DDEEFF;
+  --action-tint: #EFF6FF;     /* icon tiles (guide §6.4 group icon fill) */
+  --focus-ring: 0 0 0 3px rgba(0, 70, 139, 0.15);
+
+  /* Surfaces (guide §3.4) */
+  --bg-page: #F0F4F8;
+  --bg-surface: #FFFFFF;
+  --bg-input: #F8FAFC;
+  --bg-alt-row: #F8FAFC;
+  --divider: #E2E8F0;
+  --divider-soft: #F1F5F9;
+  --border-input: #CBD5E1;
+
+  /* Text (guide §7, §12) */
+  --text-primary: #0D1117;
+  --text-secondary: #64748B;
+  --text-disabled: #94A3B8;
+
+  /* Status — semantic only, never decorative (guide §3.5, §3.6, §6.2) */
+  --status-ok: #67A355;
+  --status-warn: #F59E0B;
+  --status-fault: #D22630;
+  --status-ramp: #00468B;
+  --status-clean: #002D5B;
+  --status-standby: #B2B4B3;
+  --badge-ok-bg: #EBF3E9;       --badge-ok-text: #67A355;
+  --badge-warn-bg: #FEF3E2;     --badge-warn-text: #F59E0B;
+  --badge-fault-bg: #F9DFE0;    --badge-fault-text: #D22630;
+  --badge-ramp-bg: #DDEEFF;     --badge-ramp-text: #00468B;
+  --badge-clean-bg: #DDEEFF;    --badge-clean-text: #002D5B;
+  --badge-standby-bg: #E8E8E8;  --badge-standby-text: #B2B4B3;
+
+  /* Buttons (guide §6.1, §10) */
+  --btn-ghost-bg: #F1F5F9;
+  --btn-ghost-border: #CBD5E1;
+  --btn-ghost-text: #B2B4B3;
+  --destructive: #D22630;
+  --destructive-hover: #A12129;
+
+  /* Shape & depth */
+  --radius-card: 12px;
+  --radius-btn: 8px;
+  /* Cards: a light grey border instead of a shadow (shadows are slow to draw on the HMI's processor).
+     Prototype 1 cards use --shadow-card too, so they lose their shadow as well. */
+  --card-border: #D5DCE4;
+  --shadow-card: none;
+  --shadow-modal: 0 8px 32px rgba(0, 0, 0, 0.14);
+  --scrim: rgba(0, 0, 0, 0.50);
+
+  /* Sizes */
+  --header-h: 56px;
+
+  /* People — avatar colours are identity, not status. The brand palette (guide §3.1) has no orange;
+     Dark Red is its warm colour and is never used for status, so it can't be mistaken for an alarm. */
+  --avatar-factory: #8B1A2B;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { width: 1024px; height: 600px; overflow: hidden; overflow: clip; margin: 0; }
+body {
+  background: var(--bg-page); color: var(--text-primary); font-size: 13px; line-height: 1.4;
+  font-family: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  -webkit-tap-highlight-color: transparent; user-select: none;
+}
+button { font-family: inherit; font-size: inherit; color: inherit; touch-action: manipulation; }
+h1, h2, h3, p { margin: 0; }
+
+/* Frame */
+.shell { width: 1024px; height: 600px; display: flex; flex-direction: column; position: relative; }
+.shell-body { flex: 1; min-height: 0; display: flex; }
+.content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.screen { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+.screen > * { flex-shrink: 0; }
+
+/* Clear, slim scrollbars */
+* { scrollbar-width: thin; scrollbar-color: rgba(13,17,23,.22) transparent; }
+*::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
+*::-webkit-scrollbar-thumb { background: rgba(13,17,23,.22); border-radius: 999px; }
+
+/* Building blocks */
+.card { background: var(--bg-surface); border: 1px solid var(--card-border); border-radius: var(--radius-card); }
+button.card { text-align: left; cursor: pointer; padding: 0; }
+.label { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: var(--text-secondary); }
+.muted { color: var(--text-secondary); }
+.num { font-variant-numeric: tabular-nums; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
+/* Rows inside a card: label on the left, value on the right */
+.rows > * { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 8px 14px; border-top: 1px solid var(--divider-soft); }
+.rows > *:first-child { border-top: 0; }
+.rows .k { color: var(--text-secondary); }
+.rows .v { font-weight: 600; text-align: right; }
+
+/* Buttons (guide §6.1): one clear thing to tap. --btn-color lets a card use its group's colour. */
+.btn { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: var(--radius-btn);
+  background: var(--btn-color, var(--action)); color: #fff; font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap; }
+.btn.wide { width: 100%; }
+.btn.quiet { background: transparent; color: var(--action); border: 1px solid var(--action); }
+.btn:disabled { background: var(--btn-ghost-bg); color: var(--text-disabled); cursor: default; }
+/* Anything that removes or deletes: red outline with the trash can, the same everywhere */
+.btn.danger { background: transparent; color: var(--destructive); border: 1px solid var(--destructive); }
+.btn.danger:disabled { background: var(--btn-ghost-bg); color: var(--text-disabled); border-color: transparent; }
+.btn.icon { width: 40px; min-height: 40px; padding: 0; flex: none; }
+/* A choice between two values: both show, the chosen one is filled */
+.seg { display: inline-flex; flex: none; border: 1px solid var(--action); border-radius: var(--radius-btn); overflow: hidden; }
+.seg button { min-height: 38px; padding: 0 14px; border: 0; background: var(--bg-surface); color: var(--action); font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap; }
+.seg button.on { background: var(--action); color: #fff; }

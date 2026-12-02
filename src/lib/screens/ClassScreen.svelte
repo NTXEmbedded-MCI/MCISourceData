@@ -1,0 +1,129 @@
+<!-- One Class: its devices side by side so they can be compared, and which starts next. Classes swap, so a
+     Class is either the one working, one that has handed over, or one still waiting. With Edit (Factory),
+     its set-up shows at the top with a pencil beside each value. -->
+<script lang="ts">
+  import Badge from '../components/Badge.svelte'
+  import Icon from '../components/Icon.svelte'
+  import PumpIcon from '../components/PumpIcon.svelte'
+  import InstrumentList from '../components/InstrumentList.svelte'
+  import Reasons from '../components/Reasons.svelte'
+  import type { DeviceClass, Group } from '../data/types'
+  import { classStatus, compareNotes, counts, say, deviceStatus, fmt, motionOf, nextUp, startInhibits } from '../data/logic'
+  import Sections from '../components/Sections.svelte'
+  import { classSetup } from '../data/setup'
+  import { routeOf } from '../data/station.svelte'
+  import { tap } from '../tap'
+  import { nav } from '../stores/nav.svelte'
+
+  let { group, cls }: { group: Group; cls: DeviceClass } = $props()
+  const n = $derived(counts(cls))
+  // The device that starts next, if it is one of this class's
+  const next = $derived.by(() => { const d = nextUp(group); return d && cls.devices.some((x) => x.id === d.id) ? d : null })
+  const status = $derived(classStatus(group, cls))
+  const reasons = $derived(cls.kind === 'pump' ? startInhibits(group, cls) : [])
+  const filter = $derived(cls.kind === 'filter')
+  let compare = $state(false)
+  const dash = (n: number | undefined, unit: string, decimals = 0) => (n === undefined ? '—' : `${fmt(n, decimals)} ${unit}`)
+</script>
+
+<div class="screen" id="screen-class">
+  <div class="card summary">
+    <div><span class="label">{filter ? 'Flushing' : 'Running'}</span><strong>{n.running} of {n.total}</strong></div>
+    <div><span class="label">{filter ? 'Flushes' : 'Driven by'}</span><strong>{cls.startType}</strong></div>
+    {#if !filter}
+      {#if cls.devices.length > 1}
+        <div><span class="label">Next to start</span><strong>{cls.sequencing}</strong></div>
+        <div><span class="label">First to stop</span><strong>Last started</strong></div>
+        <div><span class="label">May run at once</span><strong>{cls.maxOn}</strong></div>
+      {/if}
+    {/if}
+    <span class="flags"><Badge word={status.word} tone={status.tone} /></span>
+  </div>
+
+  {#if nav.editing}<div class="setup" id="setup"><Sections sections={classSetup(group, cls)} slug="class-{cls.id}" canEdit /></div>{/if}
+
+  <section>
+    <div class="label">Devices</div>
+    <div class="devices" id="deviceCards">
+      {#each cls.devices as d (d.id)}
+        {@const s = deviceStatus(d)}
+        <div class="card dev" use:tap={() => nav.go([...routeOf(group), cls.id, d.id])}>
+          <span class="head"><PumpIcon motion={motionOf(d)} filter={filter} size={36} />
+            <span class="meta"><strong>{d.name}</strong><span class="muted">{d.drive}{next?.id === d.id ? ' · Next to start' : ''}</span></span></span>
+          <span><Badge word={s.word} tone={s.tone} /></span>
+          {#if d.fault}<span class="fault">{d.fault}</span>{/if}
+          <span class="stats">
+            {#if filter}
+              <span><span class="label">Mode</span><b>{d.filterMode}</b></span>
+              <span><span class="label">Last flush</span><b>{d.lastFlush}</b></span>
+              <span><span class="label">Flushes</span><b class="num">{fmt(d.starts)}</b></span>
+            {:else}
+              <span><span class="label">Hours</span><b class="num">{fmt(d.hours)}</b></span>
+              <span><span class="label">Starts</span><b class="num">{fmt(d.starts)}</b></span>
+              <span><span class="label">Since service</span><b class="num">{fmt(d.hoursSinceService)} h</b></span>
+            {/if}
+          </span>
+          <button type="button" class="btn wide more">View Device Details <Icon name="arrow-right" size={16} /></button>
+        </div>
+      {/each}
+    </div>
+  </section>
+
+  {#if !filter && cls.devices.length > 1}
+    <section>
+      <div class="bar"><span class="label">Compare</span>
+        <button type="button" class="btn quiet" id="compareToggle" onclick={() => (compare = !compare)}>{compare ? 'Hide Comparison' : 'Compare Pumps'}</button></div>
+      {#if compare}
+        <div class="card" id="compare">
+          <table>
+            <thead><tr><th></th>{#each cls.devices as d (d.id)}<th>{d.name}</th>{/each}</tr></thead>
+            <tbody>
+              <tr><td>State</td>{#each cls.devices as d (d.id)}<td>{deviceStatus(d).word}</td>{/each}</tr>
+              <tr><td>Speed</td>{#each cls.devices as d (d.id)}<td class="num">{d.state === 'running' ? dash(d.speed, '%') : '—'}</td>{/each}</tr>
+              <tr><td>Flow share</td>{#each cls.devices as d (d.id)}<td class="num">{d.flow === undefined ? '—' : say(d.flow, 'gpm')}</td>{/each}</tr>
+              <tr><td>Temperature</td>{#each cls.devices as d (d.id)}<td class="num">{d.temperature === undefined ? '—' : say(d.temperature, '°F')}</td>{/each}</tr>
+              <tr><td>Amps</td>{#each cls.devices as d (d.id)}<td class="num">{dash(d.amps, 'A', 1)}</td>{/each}</tr>
+              <tr><td>Hours</td>{#each cls.devices as d (d.id)}<td class="num">{fmt(d.hours)}</td>{/each}</tr>
+              <tr><td>Starts</td>{#each cls.devices as d (d.id)}<td class="num">{fmt(d.starts)}</td>{/each}</tr>
+              <tr><td>Since service</td>{#each cls.devices as d (d.id)}<td class="num">{fmt(d.hoursSinceService)} h</td>{/each}</tr>
+            </tbody>
+          </table>
+          {#each compareNotes(cls) as note}<p class="note">{note}</p>{/each}
+        </div>
+      {/if}
+    </section>
+  {/if}
+
+  {#if cls.kind === 'pump' && group.goal}
+    <Reasons {reasons} clear={next ? `Nothing is in the way. ${next.name} is next to start when the group asks for more.` : status.word === 'Handed Over' ? 'This class has handed over to a later one.' : 'Nothing is in the way.'} />
+  {/if}
+  <InstrumentList ids={cls.instruments} empty="This class uses no instruments of its own. Its devices do." />
+</div>
+
+<style>
+  section { display: flex; flex-direction: column; gap: 6px; }
+  .summary { display: flex; align-items: center; gap: 28px; padding: 12px 16px; }
+  .summary > div { display: flex; flex-direction: column; gap: 1px; }
+  .summary strong { font-size: 14px; font-weight: 600; }
+  .summary .label, .stats .label { font-size: 10px; }
+  .flags { margin-left: auto; display: flex; gap: 6px; }
+  .setup { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 2px dashed var(--action); border-radius: var(--radius-card); }
+  .devices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+  .dev { display: flex; flex-direction: column; gap: 6px; padding: 14px; }
+  .head { display: flex; align-items: center; gap: 10px; }
+  .meta { display: flex; flex-direction: column; min-width: 0; }
+  .more { margin-top: auto; }
+  .head strong { font-size: 15px; font-weight: 600; }
+  .fault { color: var(--status-fault); font-size: 12px; line-height: 1.35; }
+  .stats { display: flex; gap: 16px; margin-top: 2px; margin-bottom: 4px; padding-top: 10px; border-top: 1px solid var(--divider); }
+  .stats > span { display: flex; flex-direction: column; }
+  .stats b { font-weight: 600; }
+  .bar { display: flex; align-items: center; justify-content: space-between; }
+  .bar .btn { min-height: 38px; }
+  #compare { overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 11px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--text-secondary); padding: 9px 14px; background: var(--bg-alt-row); }
+  td { padding: 8px 14px; border-top: 1px solid var(--divider-soft); font-weight: 600; }
+  td:first-child { font-weight: 400; color: var(--text-secondary); }
+  .note { padding: 10px 14px; border-top: 1px solid var(--divider); color: var(--text-secondary); }
+</style>
