@@ -28,20 +28,16 @@ export function groupSetup(g: Group): Section[] {
     ...(g.goal ? [['Warn of a possible leak after running at maximum, goal not met, for', `${g.leakMinutes ?? LEAK_MINUTES} min`, num(g.leakMinutes ?? LEAK_MINUTES, 'min', 1, 240, (n) => (g.leakMinutes = n))] as Row] : []),
     ['Classes, in the order they hand over', g.classes.filter((c) => c.kind === 'pump').map((c) => c.name).join(' → ') || 'None', live],
   ] }]
-  if (g.lockouts.length) out.push({ title: 'Lockouts', note: 'A lockout says when the group may not run. It releases by itself.',
-    columns: ['Lockout', 'From', 'What it does', 'When'], editable: ['Lockout', 'What it does', 'When'],
-    table: g.lockouts.map((l) => [l.name, l.source, l.action, l.detail]),
-    setCell: (row, column, v) => { const l = g.lockouts[row]; if (column === 'Lockout') l.name = v; else if (column === 'What it does') l.action = v; else l.detail = v } })
   if (g.lineFillSetup) out.push({ title: 'Line Fill', note: 'A temporary goal: fills an empty pipe gently with one pump before normal running.',
     rows: g.lineFillSetup.map((r, i) => [r[0], r[1], { set: (v: string) => (g.lineFillSetup![i][1] = v) }] as Row) })
-  for (const c of g.classes.filter((x) => x.kind !== 'pump')) out.push({ title: `Add-on: ${c.name}`, rows: [['Name', c.name, { set: (v) => (c.name = v) }], ...detailRows(c)] })
+  for (const c of g.classes.filter((x) => x.kind !== 'pump')) out.push({ title: c.name, rows: [['Name', c.name, { set: (v) => (c.name = v) }], ...detailRows(c)] })
   return out
 }
 
 export function classSetup(g: Group, c: DeviceClass): Section[] {
   const pump = c.kind === 'pump'
   return [
-    { title: pump ? 'Class' : 'Add-on', rows: [
+    { title: 'Class', rows: [
       ['Name', c.name, { set: (v) => (c.name = v) }],
       ['What it is', c.blurb, { set: (v) => (c.blurb = v) }],
       [pump ? 'Driven by' : 'Runs', c.startType, { set: (v) => (c.startType = v) }],
@@ -66,7 +62,7 @@ export function deviceSetup(c: DeviceClass, d: Device): Section[] {
     ...(d.type === 'filter' ? [['Mode', d.filterMode ?? 'Auto', { options: ['Auto', 'Manual', 'Off'], set: (v: string) => (d.filterMode = v as 'Auto' | 'Manual' | 'Off') }] as Row] : []),
     ['In class', c.name, live],
   ] }]
-  if (d.protections.length) out.push({ title: 'Its own protections', columns: ['Protection', 'Watches', 'Limit'], editable: ['Limit'],
+  if (d.protections.length) out.push({ title: 'Protections', columns: ['Protection', 'Watches', 'Limit'], editable: ['Limit'],
     table: d.protections.map((p) => [p.name, p.watches, p.limit]), setCell: (row, _c, v) => (d.protections[row].limit = v) })
   return out
 }
@@ -74,7 +70,7 @@ export function deviceSetup(c: DeviceClass, d: Device): Section[] {
 /** How faults behave on the whole station (shown on Station Safeties) */
 export function faultSetup(): Section[] {
   const f = station.faults
-  return [{ title: 'How faults are handled', note: 'A soft fault tries again by itself. Too many within the window becomes a hard fault: the device is shut down until it is reset. Acknowledging an alarm never resets it.',
+  return [{ title: 'Faults', note: 'A soft fault tries again by itself. Too many within the window becomes a hard fault: the device is shut down until it is reset. Acknowledging an alarm never resets it.',
     rows: [
       ['Soft faults before a hard fault', String(f.softLimit), num(f.softLimit, '', 1, 10, (n) => (f.softLimit = Math.round(n)))],
       ['Counted within', `${f.windowMinutes} min`, num(f.windowMinutes, 'min', 5, 1440, (n) => (f.windowMinutes = Math.round(n)))],

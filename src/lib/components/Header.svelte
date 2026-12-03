@@ -7,18 +7,17 @@
   import { sortAlarms } from '../data/logic'
   import { nav } from '../stores/nav.svelte'
   import { clock, countdown } from '../stores/clock.svelte'
-  import { display } from '../stores/display.svelte'
+  import { display, showDate, showTime } from '../stores/display.svelte'
   import { forces } from '../stores/edits.svelte'
 
   const alarms = $derived(sortAlarms(station.alarms))
   const worst = $derived(alarms[0]?.severity)
   const lockouts = $derived(station.groups.flatMap((g) => g.lockouts).filter((l) => l.engaged).length)
 
-  const now = $derived(new Date(clock.now))
   const bypassed = $derived(station.safeties.filter((s) => s.state === 'bypassed').length)
   const forcedUntil = $derived(Math.min(...Object.values(forces.list).map((f) => f.until)))
-  const time = $derived(now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' }))
-  const date = $derived(now.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }))
+  const time = $derived(showTime(clock.now, true))
+  const date = $derived(showDate(clock.now))
 </script>
 
 <header class="top-bar">

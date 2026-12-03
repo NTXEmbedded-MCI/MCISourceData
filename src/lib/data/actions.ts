@@ -6,13 +6,15 @@
    and changing set-up values.
    Acknowledging an alarm never resets it. A hard fault or a shutdown is reset separately, in the way the
    station was set up: a button on this screen (by the role chosen) or the reset switch on the panel. */
-import { station } from './station.svelte'
+import { lockout, station } from './station.svelte'
 import { events, stamp } from '../stores/events.svelte'
 import { session } from '../stores/session.svelte'
 import { announce, BANNER_SECONDS } from '../stores/announce.svelte'
 import { display } from '../stores/display.svelte'
-import { activeClass, atCapacity, fmt, goalProgress, LEAK_MINUTES } from './logic'
-import { LOCKOUT_MAX, type Alarm, type Device, type Group, type GroupMode, type Lockout, type Reminder } from './types'
+import { system } from '../stores/system.svelte'
+import { activeClass, atCapacity, fmt, goalProgress, heldOffBy, LEAK_MINUTES } from './logic'
+import { tickLockouts } from './lockouts'
+import { LOCKOUT_MAX, type Alarm, type Device, type DeviceClass, type Group, type GroupMode, type Lockout, type Reminder } from './types'
 
 const who = () => session.user?.name ?? ''
 const allDevices = () => station.groups.flatMap((g) => g.classes.flatMap((c) => c.devices))
@@ -206,6 +208,7 @@ export function release(i: Instrument, by = who()): boolean {
 
 /** Called every second: end any bypass or forced signal whose time is up */
 export function expire(now: number) {
+  runFlushes(now)
   for (const s of station.safeties) if (s.state === 'bypassed' && s.bypassUntil !== undefined && now >= s.bypassUntil) endBypass(s, 'Station')
   for (const [id, f] of Object.entries(forces.list)) if (now >= f.until) release(station.instruments[id], 'Station')
   if (announce.banner && now >= announce.banner.until) announce.banner = null
@@ -237,20 +240,38 @@ export function watchCapacity(now: number) {
 /* ── Lockouts (Factory): add and delete ───────────────────────────────── */
 
 export const lockoutFull = (g: Group) => g.lockouts.length >= LOCKOUT_MAX
-/** What a lockout can do, and the words shown for each */
-export const LOCKOUT_DOES: Record<string, { kind: Lockout['kind']; action: string }> = {
-  'Hold the group off': { kind: 'disable', action: 'Holds the group off' },
-  'Limit how many pumps run': { kind: 'limit', action: 'Limits how many pumps run' },
-  'Notify only': { kind: 'notify', action: 'Only sends a notification' },
-}
-/** A new lockout starts released, so adding one never stops a Group by surprise */
+/** A new lockout starts switched off and empty, so adding one never stops a Group by surprise */
 export function addLockout(g: Group, name: string): Lockout | null {
   if (!session.can('Factory') || lockoutFull(g) || !name.trim()) return null
   let unique = name.trim()
   for (let i = 2; g.lockouts.some((l) => l.name === unique); i++) unique = `${name.trim()} ${i}`
-  g.lockouts.push({ name: unique, source: 'Schedule', engaged: false, kind: 'disable', action: 'Holds the group off', detail: 'Not set yet' })
+  g.lockouts.push(lockout(unique, { enabled: false }))
   events.log('change', `Lockout "${unique}" added to ${g.name}`, who())
   return g.lockouts[g.lockouts.length - 1]
+}
+export function setLockoutEnabled(g: Group, l: Lockout, on: boolean): boolean {
+  if (!session.can('Factory')) return false
+  l.enabled = on
+  events.log('change', `Lockout "${l.name}" on ${g.name} switched ${on ? 'on' : 'off'}`, who())
+  return true
+}
+/** Each second: work out which lockouts are engaged. A Group in Auto that becomes held off has its running
+    pumps stopped; when the lockout releases, those pumps start again. Nobody resets anything. */
+export function watchLockouts(now: number) {
+  for (const g of station.groups) {
+    const was = !!heldOffBy(g)
+    for (const l of tickLockouts(g, now)) events.log('change', `${g.name}: lockout "${l.name}" ${l.engaged ? 'engaged' : 'released'}`, 'Station')
+    const held = !!heldOffBy(g)
+    if (held === was || g.mode !== 'Auto') continue
+    const pumps = g.classes.filter((c) => c.kind === 'pump').flatMap((c) => c.devices)
+    if (held) {
+      g.heldPumps = pumps.filter((d) => d.state === 'running').map((d) => d.id)
+      for (const d of pumps) if (d.state === 'running') { d.state = 'stopped'; d.atMaximum = false; drive(d, false) }
+    } else {
+      for (const d of pumps) if (g.heldPumps?.includes(d.id) && d.state === 'stopped') { d.state = 'running'; d.starts += 1; drive(d, true) }
+      g.heldPumps = undefined
+    }
+  }
 }
 export function removeLockout(g: Group, l: Lockout): boolean {
   const n = g.lockouts.findIndex((x) => x.name === l.name)
@@ -260,6 +281,110 @@ export function removeLockout(g: Group, l: Lockout): boolean {
   return true
 }
 
+/* ── Filters: flush now (Operator) ────────────────────────────────────── */
+
+export const FLUSH_SECONDS = 20
+const flushing = (c: DeviceClass) => c.devices.some((d) => d.flushUntil !== undefined || d.state === 'running')
+export function flushBlocked(c: DeviceClass): string | null {
+  if (!session.can('Operator')) return session.user ? 'Only Operator or Factory can start a flush.' : 'Sign in to start a flush.'
+  if (flushing(c)) return 'A flush is already running.'
+  if (!c.devices.some((d) => d.filterMode !== 'Off')) return 'Every filter is switched off.'
+  return null
+}
+/** Flush every filter that is not switched off, one after another, starting now */
+export function flushNow(c: DeviceClass, now = Date.now()): boolean {
+  if (flushBlocked(c)) return false
+  c.devices.filter((d) => d.filterMode !== 'Off').forEach((d, i) => { d.flushFrom = now + i * FLUSH_SECONDS * 1000; d.flushUntil = now + (i + 1) * FLUSH_SECONDS * 1000 })
+  events.log('manual', `${c.name} flush started from the screen`, who())
+  runFlushes(now)
+  return true
+}
+function runFlushes(now: number) {
+  for (const d of allDevices()) {
+    if (d.runUntil !== undefined && now >= d.runUntil) { d.runUntil = undefined; if (d.state === 'running') { d.state = 'stopped'; drive(d, false) } }
+    if (d.flushUntil === undefined || d.flushFrom === undefined) continue
+    if (now >= d.flushUntil) { d.state = 'stopped'; d.starts += 1; d.lastFlush = 'Just now'; d.flushFrom = d.flushUntil = undefined; drive(d, false) }
+    else if (now >= d.flushFrom && d.state !== 'running') { d.state = 'running'; drive(d, true) }
+  }
+}
+
+/* ── Vacuum: run a re-prime now (Operator) ────────────────────────────── */
+
+export const REPRIME_SECONDS = 30
+const reprimePump = (g: Group) => g.classes.flatMap((c) => c.devices).find((d) => d.type === 'pump')
+export function reprimeBlocked(g: Group): string | null {
+  const d = reprimePump(g)
+  if (!session.can('Operator')) return session.user ? 'Only Operator or Factory can run a re-prime.' : 'Sign in to run a re-prime.'
+  if (!d) return 'This group has no pump.'
+  if (d.state === 'running') return 'The vacuum pump is already running.'
+  if (d.state === 'faulted') return `${d.name} has a fault. Reset it first.`
+  if (g.mode === 'Off' || g.mode === 'Shutdown') return `${g.name} is ${g.mode === 'Off' ? 'in Off' : 'shut down'}.`
+  return null
+}
+/** Run the vacuum pump once, now, for a set time. It then stops and the group carries on as before. */
+export function reprimeNow(g: Group, now = Date.now()): boolean {
+  const d = reprimePump(g)
+  if (reprimeBlocked(g) || !d) return false
+  d.state = 'running'; d.starts += 1; d.runUntil = now + REPRIME_SECONDS * 1000
+  drive(d, true)
+  events.log('manual', `${g.name}: re-prime started from the screen`, who())
+  return true
+}
+
+/* ── The panel: flow counter and restart ──────────────────────────────── */
+
+/** Zero the resettable flow counter. The life-to-date counter can never be reset. */
+export function resetFlowYear(): boolean {
+  if (!session.can('Factory')) return false
+  events.log('change', `Station Flow, this year reset to 0 (it was ${fmt(system.flowYear.gallons)} gal)`, who())
+  system.flowYear = { gallons: 0, reset: today(), by: who() }
+  return true
+}
+export const RESTART_SECONDS = 3
+/** Restart the screen. The pumps keep running; whoever was signed in is signed out. */
+export function restartScreen(now = Date.now()): boolean {
+  if (!session.can('Operator')) return false
+  events.log('change', 'Screen restarted', who())
+  session.signOut()
+  system.restarting = true
+  system.startedAt = now + RESTART_SECONDS * 1000
+  setTimeout(() => (system.restarting = false), RESTART_SECONDS * 1000)
+  return true
+}
+
+/* ── Software update (About) ──────────────────────────────────────────── */
+
+export const CHECK_SECONDS = 2
+/** The newer version the sample update server offers. Once it is installed there is nothing newer. */
+const OFFERED = '0.25.1'
+/** Ask whether newer software is available. Anyone signed in may check. */
+export function checkForUpdate(): boolean {
+  if (!session.can('Operator') || system.update.state === 'checking' || system.update.state === 'installing') return false
+  system.update = { state: 'checking' }
+  setTimeout(() => (system.update = system.version === OFFERED ? { state: 'current', checked: Date.now() } : { state: 'available', version: OFFERED, checked: Date.now() }), CHECK_SECONDS * 1000)
+  return true
+}
+/** Install the update that was found: the screen restarts on the new version. The pumps keep running. */
+export function installUpdate(): boolean {
+  const u = system.update
+  if (!session.can('Factory') || u.state !== 'available' || !u.version) return false
+  events.log('change', `Screen software updated from ${system.version} to ${u.version}`, who())
+  system.version = u.version
+  system.update = { state: 'current', checked: Date.now() }
+  return restartScreen()
+}
+
+/* ── The setup wizard (not built yet) ─────────────────────────────────── */
+
+/** Adding a Group, Class or Device needs wiring, protections and a place in the order, so it is done in the
+    setup wizard. The wizard comes later; until then the buttons say so. */
+export const wizardNotice = (what: 'group' | 'class' | 'device') => ({ title: 'Setup Wizard', yes: 'OK', run: () => {},
+  text: `Adding a ${what} is done in the setup wizard, which walks through its signals, protections and place in the order. The wizard is not part of this version yet.` })
+
+/** Record that a password was changed, without the password */
+export function logSecret(what: string) {
+  events.log('change', `${what} changed`, who())
+}
 /** Record a change made in Settings */
 export function logEdit(what: string, from: string, to: string) {
   events.log('change', `${what} changed from "${from}" to "${to}"`, who())

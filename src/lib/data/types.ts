@@ -64,6 +64,11 @@ export interface Device {
   /** Filters only */
   filterMode?: FilterMode
   lastFlush?: string
+  /** A flush asked for from the screen: when it starts and ends (filters flush one at a time) */
+  flushFrom?: number
+  flushUntil?: number
+  /** Started from the screen for a set time (Run Re-Prime Now): when it stops again */
+  runUntil?: number
   protections: Protection[]
   instruments: string[]
 }
@@ -113,15 +118,53 @@ export interface Goal {
 
 /** The controller's memory allows this many lockouts on one Group */
 export const LOCKOUT_MAX = 6
+/** A stretch of a day: when it starts ("14:00") and how long it lasts */
+export interface TimeWindow { start: string; hours: number }
+export const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
+/** A schedule holds this many windows for each day of the week */
+export const WINDOWS_MAX = 2
+/** A lockout watches the clock or an instrument. A command from SCADA arrives as an instrument too. */
+export const LOCKOUT_SOURCES = ['Schedule', 'Instrument'] as const
+/** How each source is named on screen */
+export const SOURCE_WORDS: Record<(typeof LOCKOUT_SOURCES)[number], string> = { Schedule: 'Time Range', Instrument: 'Instrument (SCADA)' }
+export const LOCKOUT_SHUTDOWNS = ['Group default', 'Ramp down', 'Immediate'] as const
+/** What a lockout does while engaged, least restrictive first. When several are engaged, the most restrictive wins. */
+export const LOCKOUT_KINDS = ['notify', 'setpoint', 'speed', 'limit', 'disable'] as const
+/** A Lockout answers one question: may this Group run right now, and how hard? It is not a fault and it
+    never latches: it engages while its condition holds and releases by itself. Set up like a safety: a
+    source, a condition, timing, and what it does. */
 export interface Lockout {
   name: string
-  source: string                // "Schedule", "Pond level", "SCADA"
+  /** Switched off: its settings are kept and it never engages */
+  enabled: boolean
+  source: (typeof LOCKOUT_SOURCES)[number]
+  /** Source Schedule: for each day (Sunday first), the windows during which it is locked out */
+  schedule: TimeWindow[][]
+  /** Source Instrument: which one, the condition that counts as locked out, and its threshold */
+  instrument: string
+  is: (typeof LOGIC_IS)[number]
+  threshold: number
+  /** How far back past the threshold a reading must go before it releases, so it does not chatter */
+  deadband: number
+  /** Seconds the condition must hold before it engages, and be clear before it releases */
+  onDelay: number
+  offDelay: number
+  /** Once engaged, it stays engaged at least this long */
+  minMinutes: number
+  kind: (typeof LOCKOUT_KINDS)[number]
+  /** kind limit: how many devices may run. speed: the speed ceiling in %. setpoint: the setpoint to hold. */
+  maxDevices: number
+  maxSpeed: number
+  setpoint: number
+  /** kind disable: how the Group's pumps stop */
+  shutdown: (typeof LOCKOUT_SHUTDOWNS)[number]
+  notifyEngage: boolean
+  notifyRelease: boolean
+  /** Right now (worked out each second from the settings above) */
   engaged: boolean
-  /** What it does while engaged */
-  action: string
-  /** "disable" holds the Group off entirely */
-  kind: 'disable' | 'limit' | 'setpoint' | 'notify'
-  detail: string                // "Next: today 2:00 PM – 6:00 PM"
+  /** When its condition last changed, while a delay is running; and when it engaged */
+  condSince?: number
+  engagedAt?: number
 }
 
 export interface Group {
@@ -146,6 +189,10 @@ export interface Group {
   flow?: { value: number; unit: string }
   classes: DeviceClass[]
   lockouts: Lockout[]
+  /** Pumps a lockout stopped, so they start again when it releases */
+  heldPumps?: string[]
+  /** A re-prime Group: someone signed in may run its pump once from the screen */
+  reprime?: boolean
   /** With the last Class at maximum and the goal still not met for this long, a warning is raised (possible leak) */
   leakMinutes?: number
   /** When the Group was first seen at capacity; cleared when it no longer is */
@@ -172,30 +219,50 @@ export interface Alarm {
   acknowledged: boolean
 }
 
+/** Up to this many safeties added on the screen (the built-in ones are separate) */
+export const SAFETY_USER_MAX = 4
 export interface Safety {
   name: string
   level: 'Station' | 'Group' | 'Class' | 'Device'
   assignedTo: string
   watches: string
-  limit: string
+  /** Switched off: it is kept but never trips. Some can never be switched off. */
+  enabled: boolean
+  /** A reading compared with a number: trips above or below `threshold` (in `unit`) */
+  threshold?: number
+  unit?: string
+  above?: boolean
+  /** A safety with no number to set (a contact, a confirmation): what trips it, in words */
+  fixed?: string
+  /** Seconds the condition must hold before it trips */
+  delay: number
   reading: string
   /** 0–100: how close the reading is to the limit */
   closeness: number
+  /** What it does when it trips */
   action: string
+  /** After it trips: how long before an automatic restart, and how many an hour before it latches (0: latches at once) */
+  restartDelay: number
+  maxRestarts: number
   state: 'clear' | 'warning' | 'tripped' | 'bypassed' | 'suppressed'
-  /** Whether this safety may be bypassed for a while (the design's "timed override") */
+  /** Whether this safety may be bypassed for a while (the design's "timed override"). One that may not
+      can also never be switched off or deleted. */
   allowBypass: boolean
+  /** Added on the screen: it watches an instrument (its id) and can be deleted */
+  userDefined?: boolean
+  instrument?: string
   /** While bypassed: when the bypass ends by itself, and the state to go back to */
   bypassUntil?: number
   stateBefore?: Safety['state']
 }
 
-/** Logic Blocks: site-specific rules built on the screen, with no code. A block is an ordered list of
-    branches (IF, ELSE IF) and a last "otherwise" (ELSE). The first branch that matches decides the output. */
+/** Logic Blocks: site-specific rules built on the screen, with no code. This is digital logic: a block is a
+    single IF with a single output ("IF A is on THEN turn X on"). There is no ELSE. Blocks that share an
+    output stack: they are checked in the order listed and the first one that is true decides the output,
+    which is how "else if" is built. When none is true the output is off. */
 export const LOGIC_IS = ['is on', 'is off', 'is above', 'is below'] as const
-/** The controller's memory allows this many blocks, branches in a block and inputs in a branch */
+/** The controller's memory allows this many blocks, and inputs in a block */
 export const LOGIC_MAX = 4
-export const BRANCH_MAX = 6
 export const INPUT_MAX = 6
 export type LogicAction = 'Turn on' | 'Turn off'
 export interface LogicInput {
@@ -204,28 +271,23 @@ export interface LogicInput {
   is: (typeof LOGIC_IS)[number]
   value: number
 }
-export interface LogicBranch {
-  /** ALL: every input must be true. ANY: one is enough. Never mixed. */
-  rule: 'ALL' | 'ANY'
-  inputs: LogicInput[]
-  action: LogicAction
-}
 export interface LogicBlock {
   id: string
   name: string
-  /** Switched off: the logic is kept, and the output stays off */
+  /** Switched off: the logic is kept and the block is skipped */
   enabled: boolean
-  /** Hand forces the output on, Off forces it off, Auto runs the branches */
+  /** Hand counts the block as true, Off as false, Auto checks its inputs */
   hoa: 'Hand' | 'Off' | 'Auto'
+  /** ALL: every input must be true. ANY: one is enough. Never mixed. */
+  rule: 'ALL' | 'ANY'
+  inputs: LogicInput[]
   /** The command signal it drives, or '' when its result is only read by a safety or a lockout */
   output: string
-  /** How long a branch must stay matched before the output acts */
+  action: LogicAction
+  /** How long the inputs must stay true before the block counts as true */
   onDelay: number
   ifUnavailable: 'Turn output off' | 'Hold last output'
   notify: 'Never' | 'When it turns on' | 'When it turns off' | 'Both'
-  branches: LogicBranch[]
-  /** The last branch: what happens when no other matches */
-  otherwise: LogicAction
 }
 
 export interface Reminder {

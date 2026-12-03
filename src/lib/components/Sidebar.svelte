@@ -1,6 +1,7 @@
 <!-- Main menu. Collapse Menu shrinks it to icons only, which gives the page more room; tapping an icon
      then opens that section's own page, where its cards lead further in. Expanded, a section is open
-     while you are on its page or a page inside it, so the menu always shows where you are.
+     while you are on its page or a page inside it, so the menu shows where you are. Tapping the section you
+     are on folds its list away, and tapping it again unfolds it, without leaving the page.
      Items a person may not see are left out until they sign in. Sign In / Sign Out is at the bottom. Built from src/lib/data/menu.ts. -->
 <script lang="ts">
   import Icon from './Icon.svelte'
@@ -11,13 +12,14 @@
 
 {#snippet item(node: MenuNode, depth: number)}
   {#if !node.soon && canSee(node, (r) => session.can(r))}
-    {@const open = nav.menuOpen && !!node.children && nav.within(node.route)}
+    {@const kids = !!node.children?.some((c) => !c.soon)}
+    {@const open = nav.menuOpen && kids && nav.within(node.route) && !nav.shut[node.route.join('/')]}
     <button type="button" class="row d{depth}" class:current={nav.is(node.route) || (!nav.menuOpen && nav.within(node.route))} class:open
-      data-route={node.route.join('/')} title={node.label} onclick={() => nav.go(node.route)}>
+      data-route={node.route.join('/')} title={node.label} aria-expanded={kids ? open : undefined} onclick={() => nav.tap(node.route, kids && nav.menuOpen)}>
       {#if node.dot}<span class="dot" style:background={node.dot}></span>{:else}<Icon name={node.icon ?? 'circle'} size={depth ? 17 : 21} />{/if}
       {#if nav.menuOpen}
         <span class="text">{node.label}</span>
-        {#if node.children?.some((c) => !c.soon)}<Icon name={open ? 'chevron-down' : 'chevron-right'} size={15} />{/if}
+        {#if kids}<Icon name={open ? 'chevron-down' : 'chevron-right'} size={15} />{/if}
       {/if}
     </button>
     {#if open}

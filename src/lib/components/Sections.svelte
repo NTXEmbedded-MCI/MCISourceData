@@ -5,9 +5,10 @@
 <script lang="ts">
   import Icon from './Icon.svelte'
   import type { Row, Section } from '../data/settings'
-  import { logEdit } from '../data/actions'
+  import { logEdit, logSecret } from '../data/actions'
   import { edits } from '../stores/edits.svelte'
   import { prompt } from '../stores/prompt.svelte'
+  import { session } from '../stores/session.svelte'
 
   let { sections, slug, canEdit = false }: { sections: Section[]; slug: string; canEdit?: boolean } = $props()
 
@@ -18,7 +19,9 @@
   const cellValue = (s: Section, row: string[], c: number) => (s.setCell ? row[c] : edits.get(cellKey(s, row, s.columns![c]), row[c]))
 
   /** Ask for a new value in the way that suits it, then hand it to `save` */
-  function ask(title: string, now: string, save: (v: string) => void, options?: string[], number?: NonNullable<Row[2]>['number']) {
+  function ask(title: string, now: string, save: (v: string) => void, options?: string[], number?: NonNullable<Row[2]>['number'], secret = false) {
+    // A password starts empty and is recorded only as having changed, never as what it was or is
+    if (secret) return prompt.text({ title, text: 'It is shown as you type and hidden once saved.', value: '', run: (v) => { save(v); logSecret(title) } })
     const done = (v: string) => { if (v !== now) { save(v); logEdit(title, now, v) } }
     if (options) prompt.choose({ title, text: '', options, value: now, run: done })
     else if (number) prompt.number({ title, text: '', ...number, run: (n) => done(String(n)) })
@@ -26,7 +29,7 @@
   }
   function editRow(s: Section, row: Row) {
     const [label, , meta] = row
-    ask(label, rowValue(s, row), (v) => (meta?.set ? meta.set(v) : edits.set(rowKey(s, label), v)), meta?.options, meta?.number)
+    ask(label, rowValue(s, row), (v) => (meta?.set ? meta.set(v) : edits.set(rowKey(s, label), v)), meta?.options, meta?.number, meta?.secret)
   }
   function editCell(s: Section, r: number, column: string) {
     const row = s.table![r], c = s.columns!.indexOf(column)
@@ -59,7 +62,9 @@
     {:else}
       <div class="card rows">
         {#each s.rows ?? [] as row (row[0])}
+          {@const b = row[2]?.button}
           <div><span class="k">{row[0]}</span><span class="v">{rowValue(s, row)}</span>
+            {#if b && session.can(b.needs)}<button type="button" class="btn rowbtn" id={b.id} disabled={b.disabled} onclick={() => (b.confirm ? prompt.confirm({ ...b.confirm, run: b.run }) : b.run())}>{b.label}</button>{/if}
             {#if canEdit}{#if row[2]?.live}<span class="gap"></span>{:else}<button type="button" class="pencil" aria-label="Change {row[0]}" onclick={() => editRow(s, row)}><Icon name="pencil" size={16} /></button>{/if}{/if}</div>
         {/each}
       </div>
@@ -76,6 +81,7 @@
   td:first-child { font-weight: 600; white-space: nowrap; }
   .e { width: 52px; padding: 2px 8px 2px 0; text-align: right; }
   .rows .v { flex: 1; }
+  .rowbtn { min-height: 36px; flex: none; }
   .pencil, .gap { width: 40px; height: 36px; flex: none; }
   .pencil { display: inline-grid; place-items: center; border: 1px solid var(--action); border-radius: var(--radius-btn); background: var(--bg-surface); color: var(--action); cursor: pointer; }
 </style>

@@ -13,25 +13,27 @@
   import InstrumentList from '../components/InstrumentList.svelte'
   import Notice from '../components/Notice.svelte'
   import ClassRow from '../components/ClassRow.svelte'
-  import Reasons from '../components/Reasons.svelte'
+  import FertNote from '../components/FertNote.svelte'
+  import { detail as lockDetail, does, stateOf, watches } from '../data/lockouts'
   import { MODES, type Group, type GroupMode } from '../data/types'
-  import { lineFillBlocked, setLineFill, setMode, setSetpoint, setpointLimits } from '../data/actions'
+  import { wizardNotice, reprimeBlocked, reprimeNow, REPRIME_SECONDS, lineFillBlocked, setLineFill, setMode, setSetpoint, setpointLimits } from '../data/actions'
   import Sections from '../components/Sections.svelte'
   import { groupSetup } from '../data/setup'
-  import { nav } from '../stores/nav.svelte'
+  import { mayAct, nav } from '../stores/nav.svelte'
   import { prompt } from '../stores/prompt.svelte'
   import { session } from '../stores/session.svelte'
-  import { activeClass, capacityNote, nextUp, say, shown, startInhibits, toStored } from '../data/logic'
+  import { activeClass, capacityNote, say, shown, toStored } from '../data/logic'
 
   let { group }: { group: Group } = $props()
-  const reasons = $derived(startInhibits(group))
-  const next = $derived(nextUp(group))
   const fillBlocked = $derived(lineFillBlocked(group))
   const askFill = (on: boolean) => prompt.confirm({ title: on ? `Start Line Fill on ${group.name}?` : 'End Line Fill?', text: on ? 'One pump fills the empty pipe gently. Until it is done, this replaces the normal goal.' : 'The group goes back to its normal goal.', yes: on ? 'Start Line Fill' : 'End Line Fill', run: () => setLineFill(group, on) })
   const capacity = $derived(capacityNote(group))
+  const cantReprime = $derived(group.reprime ? reprimeBlocked(group) : null)
+  const askReprime = () => prompt.confirm({ title: 'Run a re-prime now?', text: `The vacuum pump runs for ${REPRIME_SECONDS} s, then stops. The group carries on as before.`, yes: 'Run Re-Prime', run: () => reprimeNow(group) })
   // The pump classes hand over to each other in order to meet the goal; the rest are add-ons
   const called = $derived(group.classes.filter((c) => c.kind === 'pump'))
-  const extras = $derived(group.classes.filter((c) => c.kind !== 'pump'))
+  const filters = $derived(group.classes.filter((c) => c.kind === 'filter'))
+  const extras = $derived(group.classes.filter((c) => c.kind !== 'pump' && c.kind !== 'filter'))
   const toggle = (id: string) => (open = open === id ? null : id)
 
   const MODE_MEANS: Record<GroupMode, string> = {
@@ -66,30 +68,33 @@
       {#if group.goal}<div><span class="label">Band</span><strong>± {say(group.goal.band, group.goal.unit, 0, { gap: true, trim: true })}</strong></div>{/if}
       {#if group.flow}<div><span class="label">Flow</span><strong class="num">{say(group.flow.value, group.flow.unit)}</strong></div>{/if}
     </div>
-    {#if session.can('Operator')}
+    {#if mayAct('Operator')}
       <div class="controls" id="groupControls">
         <span class="label">Mode</span>
         <span class="modes">{#each MODES as m}<button type="button" class:on={group.mode === m} disabled={group.mode === m} data-mode={m} onclick={() => askMode(m)}>{m}</button>{/each}</span>
         {#if group.goal}<button type="button" class="btn quiet" id="changeSetpoint" onclick={askSetpoint}>Change Setpoint</button>{/if}
+        {#if group.reprime}<button type="button" class="btn" id="reprimeNow" disabled={!!cantReprime} onclick={askReprime}>Run Re-Prime Now</button>{#if cantReprime}<span class="muted" id="reprimeWhy">{cantReprime}</span>{/if}{/if}
       </div>
     {/if}
     <Notice needs="Operator" to={group.goal ? 'change the mode or setpoint' : 'change the mode'} built />
   </div>
 
+  {#if session.user?.role === 'Factory' && !nav.editing}<p class="muted preview" id="previewHint"><Icon name="pencil" size={14} /> This is what the customer sees. Tap Edit to show the controls and set-up.</p>{/if}
   {#if nav.editing}<div class="setup" id="setup"><Sections sections={groupSetup(group)} slug="group-{group.id}" canEdit /></div>{/if}
 
-  {#if group.lineFillSetup}
+  <!-- A temporary goal is for the people who run the station: hidden from someone signed out -->
+  {#if group.lineFillSetup && session.user}
     <section id="lineFill">
-      <div class="label">Line Fill · a temporary goal</div>
+      <div class="label">Line Fill</div>
       <div class="card fill">
         <div class="fillhead"><span><strong>{group.lineFill ? 'Filling the line' : 'Line Fill'}</strong><span class="muted">Fills an empty pipe gently with one pump. While it runs, it replaces the goal above.</span></span>
           <Badge word={group.lineFill ? 'Filling' : 'Not Running'} tone={group.lineFill ? 'warn' : 'standby'} />
-          {#if session.can('Factory')}
+          {#if mayAct('Factory')}
             {#if group.lineFill}<button type="button" class="btn" id="lineFillEnd" onclick={() => askFill(false)}>End Line Fill</button>
             {:else}<button type="button" class="btn quiet" id="lineFillStart" disabled={!!fillBlocked} onclick={() => askFill(true)}>Start Line Fill</button>{/if}
           {/if}
         </div>
-        {#if session.can('Factory') && fillBlocked}<p class="muted" id="lineFillWhy">{fillBlocked}</p>{/if}
+        {#if mayAct('Factory') && fillBlocked}<p class="muted" id="lineFillWhy">{fillBlocked}</p>{/if}
         <div class="grid">{#each group.lineFillSetup as [k, v] (k)}<div><span class="label">{k}</span><strong>{v}</strong></div>{/each}</div>
       </div>
     </section>
@@ -97,25 +102,34 @@
 
   {#if called.length}
     <section id="classRows">
-      <div class="label">{called.length > 1 ? 'Classes, in the order they hand over (one works at a time)' : 'Class'}</div>
+      <div class="label">{called.length > 1 ? 'Classes' : 'Class'}</div>
       {#each called as c, i (c.id)}<ClassRow {group} cls={c} n={called.length > 1 ? i + 1 : 0} open={open === c.id} ontoggle={() => toggle(c.id)} />{/each}
     </section>
   {/if}
 
-  <!-- Add-ons: only the ones this Group has, each in its own section with its own figures -->
+  <!-- Filters look like Classes: numbered rows, since a station can have several (a PM Filter, a Jockey Filter) -->
+  {#if filters.length}
+    <section id="filterRows">
+      <div class="label">Filters</div>
+      {#each filters as c, i (c.id)}<ClassRow {group} cls={c} n={i + 1} details open={open === c.id} ontoggle={() => toggle(c.id)} />{/each}
+    </section>
+  {/if}
+  <!-- Other add-ons: only the ones this Group has, each in its own section with its own figures -->
   {#each extras as c (c.id)}
     <section class="addon" data-addon={c.id}>
-      <div class="label">Add-on · {c.name}</div>
+      <div class="label">{c.name}</div>
       <ClassRow {group} cls={c} details open={open === c.id} ontoggle={() => toggle(c.id)} />
+      {#if c.kind === 'fertigation'}<FertNote cls={c} />{/if}
     </section>
   {/each}
   <section>
-    <div class="label">Lockouts: when this group may not run</div>
+    <div class="label">Lockouts</div>
     <div class="card rows" id="lockouts">
       {#each group.lockouts as l}
+        {@const st = stateOf(l)}
         <div>
-          <span><strong>{l.name}</strong> <span class="muted">· {l.source} · {l.action}</span></span>
-          <span class="state"><span class="muted">{l.detail}</span><Badge word={l.engaged ? 'Holding Off' : 'Allowing'} tone={l.engaged ? 'warn' : 'ok'} /></span>
+          <span><strong>{l.name}</strong> <span class="muted">· {watches(l)} · {does(l, group)}</span></span>
+          <span class="state"><span class="muted">{lockDetail(l)}</span><Badge word={st.word} tone={st.tone} /></span>
         </div>
       {:else}
         <div><span class="muted">None set up.</span></div>
@@ -123,10 +137,8 @@
     </div>
   </section>
 
-  {#if called.length && group.goal}
-    <Reasons {reasons} clear={next ? `Nothing is in the way. ${next.name} is next to start.` : 'Nothing is in the way.'} />
-  {/if}
   <InstrumentList ids={group.instruments} empty="This group reads no instruments of its own. Its classes do." />
+  {#if nav.editing}<div class="addbar"><button type="button" class="btn quiet" id="addClass" onclick={() => prompt.confirm(wizardNotice('class'))}><Icon name="plus" size={16} /> Add Class</button><span class="muted">Opens the setup wizard.</span></div>{/if}
 </div>
 
 <style>

@@ -1,15 +1,16 @@
-<!-- Logic Blocks (Factory): the list of blocks, and one block opened to change it.
-     The list: each block with its switch, its result right now and its logic read back as sentences;
-     Add, Open, Move and Delete. An opened block: its settings, its branches as rows of three buttons
-     (input, condition, value), and the same sentences so the rule can be checked as it is built. -->
+<!-- Logic Blocks (Factory): the list of blocks, and one block opened to change it. Digital logic: a block
+     is a single IF with a single output, and there is no ELSE. Blocks that drive the same output stack:
+     they are checked in the order listed and the first true one decides, which is how "else if" is built.
+     The list: each block with its switch, whether it is true right now, how its output stands, and its
+     sentence; Add, Open, Move and Delete. An opened block: its settings, its inputs as rows of three
+     buttons (input, condition, value), what it does, and the same sentence. -->
 <script lang="ts">
   import Badge from '../components/Badge.svelte'
   import Icon from '../components/Icon.svelte'
   import Sections from '../components/Sections.svelte'
   import { station } from '../data/station.svelte'
-  import { BRANCH_MAX, INPUT_MAX, LOGIC_MAX, type LogicBlock, type LogicBranch, type LogicInput } from '../data/types'
-  import { addBlock, addBranch, addInput, blockSetup, canAdd, clash, conditionChoices, deciding, thenWords, inputChoices, inputParts, moveBlock, outputName, removeBlock, removeBranch,
-    removeInput, result, sentence, setEnabled, setInput, valueUnit } from '../data/blocks'
+  import { INPUT_MAX, LOGIC_MAX, type LogicBlock, type LogicInput } from '../data/types'
+  import { addBlock, addInput, blockSetup, canAdd, conditionChoices, inputChoices, inputParts, moveBlock, outputSays, removeBlock, removeInput, sentence, setEnabled, setInput, stack, stackSays, thenWords, truth, valueUnit } from '../data/blocks'
   import { logEdit } from '../data/actions'
   import { prompt } from '../stores/prompt.svelte'
 
@@ -21,104 +22,87 @@
   const askDelete = (b: LogicBlock) => prompt.confirm({ title: `Delete ${b.name}?`, text: 'Its logic is removed and cannot be brought back. To keep the logic and stop it acting, switch the block off instead.', yes: 'Delete', run: () => { removeBlock(b); openId = '' } })
   const add = () => { const b = addBlock(); if (b) openId = b.id }
 
-  const pickInput = (b: LogicBlock, i: LogicInput) => prompt.choose({ title: 'Which input?', text: '', options: inputChoices(), value: inputParts(i).input, run: (v) => setInput(b, i, v) })
-  const pickIs = (i: LogicInput) => prompt.choose({ title: 'Which condition?', text: '', options: conditionChoices(i), value: i.is, run: (v) => { logEdit('Condition', i.is, v); i.is = v as LogicInput['is'] } })
+  const pickInput = (b: LogicBlock, i: LogicInput) => prompt.choose({ title: 'Input', text: '', options: inputChoices(), value: inputParts(i).input, run: (v) => setInput(b, i, v) })
+  const pickIs = (i: LogicInput) => prompt.choose({ title: 'Condition', text: '', options: conditionChoices(i), value: i.is, run: (v) => { logEdit('Condition', i.is, v); i.is = v as LogicInput['is'] } })
   const pickValue = (i: LogicInput) => prompt.number({ title: 'Value', text: '', unit: valueUnit(i), value: i.value, min: 0, max: 10000, run: (n) => { logEdit('Value', String(i.value), String(n)); i.value = n } })
-  const setRule = (br: LogicBranch, rule: LogicBranch['rule']) => { if (br.rule !== rule) { logEdit('Inputs combined', `${br.rule} of these`, `${rule} of these`); br.rule = rule } }
-  const setAction = (br: LogicBranch, action: LogicBranch['action']) => { if (br.action !== action) { logEdit('Then', br.action, action); br.action = action } }
-  const hit = $derived(open ? deciding(open) : null)
+  const setRule = (b: LogicBlock, rule: LogicBlock['rule']) => { if (b.rule !== rule) { logEdit('Inputs combined', `${b.rule} of these`, `${rule} of these`); b.rule = rule } }
+  const setAction = (b: LogicBlock, action: LogicBlock['action']) => { if (b.action !== action) { logEdit('Then', b.action, action); b.action = action } }
 </script>
 
 <div class="screen" id="screen-logic" bind:this={screen}>
   {#if open}
-    {@const r = result(open)}
+    {@const t = truth(open)}
     <div class="bar">
       <button type="button" class="btn quiet" id="allBlocks" onclick={() => (openId = '')}><Icon name="chevron-left" size={16} /> All Logic Blocks</button>
-      <span class="state"><Badge word={r.on ? 'Result: On' : 'Result: Off'} tone={r.tone} /><span class="muted">{r.why}</span></span>
+      <span class="state"><Badge word={t.true ? 'True' : 'False'} tone={t.tone} /><span class="muted">{t.why}</span></span>
       <button type="button" class="switch" class:on={open.enabled} role="switch" aria-checked={open.enabled} aria-label="Switch {open.name} on or off" onclick={() => setEnabled(open, !open.enabled)}><i></i><b>{open.enabled ? 'On' : 'Off'}</b></button>
     </div>
+    <div class="card read" id="readBack"><p>{sentence(open)}</p><p class="muted" id="outputNow">{outputSays(open)}</p></div>
     <Sections sections={blockSetup(open)} slug="logic-{open.id}" canEdit />
 
-    <section id="branches">
-      <div class="label">Branches · checked top to bottom, the first match decides</div>
-      {#each open.branches as br, n}
-        <div class="card branch" class:hit={hit === n} data-branch={n + 1}>
-          <div class="bhead">
-            <span class="tag">{n + 1} · {n ? 'Else if' : 'If'}</span>
-            <span class="seg" data-part="rule">
-              <button type="button" class:on={br.rule === 'ALL'} onclick={() => setRule(br, 'ALL')}>ALL of these</button>
-              <button type="button" class:on={br.rule === 'ANY'} onclick={() => setRule(br, 'ANY')}>ANY of these</button>
-            </span>
-            {#if hit === n}<span class="now">Matches now</span>{/if}
-            <span class="gap"></span>
-            <button type="button" class="btn danger small" data-act="removeBranch" onclick={() => removeBranch(open, n)}><Icon name="trash-2" size={16} /> Remove Branch</button>
-          </div>
-          <div class="rules">
-            {#each br.inputs as i, k}
-              {@const p = inputParts(i)}
-              {#if k}<div class="join">{br.rule === 'ALL' ? 'and' : 'or'}</div>{/if}
-              <div class="input">
-                <button type="button" class="chip wide" data-part="input" onclick={() => pickInput(open, i)}>{p.input}</button>
-                <button type="button" class="chip" data-part="is" onclick={() => pickIs(i)}>{p.is}</button>
-                {#if p.value}<button type="button" class="chip num" data-part="value" onclick={() => pickValue(i)}>{p.value}</button>{/if}
-                {#if br.inputs.length > 1}<button type="button" class="btn danger icon" data-act="removeInput" aria-label="Remove this input" onclick={() => removeInput(open, br, k)}><Icon name="trash-2" size={16} /></button>{/if}
-              </div>
-            {/each}
-            <div class="add">
-              <button type="button" class="btn quiet small" data-act="addInput" disabled={br.inputs.length >= INPUT_MAX} onclick={() => addInput(open, br)}><Icon name="plus" size={16} /> Add Input</button>
-              <span class="muted">{br.inputs.length} of {INPUT_MAX} inputs</span>
-            </div>
-          </div>
-          <div class="then">
-            <span class="tag">Then</span><span class="what">{thenWords(open)}</span>
-            <span class="seg" data-part="action">
-              <button type="button" class:on={br.action === 'Turn on'} onclick={() => setAction(br, 'Turn on')}>On</button>
-              <button type="button" class:on={br.action === 'Turn off'} onclick={() => setAction(br, 'Turn off')}>Off</button>
-            </span>
-          </div>
-        </div>
-      {/each}
-      <div class="card branch" class:hit={hit === -1} id="otherwise">
-        <div class="then plain">
-          <span class="tag">Otherwise</span><span class="what">{thenWords(open)}</span>
-          <span class="seg">
-            <button type="button" class:on={open.otherwise === 'Turn on'} onclick={() => (open.otherwise = 'Turn on')}>On</button>
-            <button type="button" class:on={open.otherwise === 'Turn off'} onclick={() => (open.otherwise = 'Turn off')}>Off</button>
+    <section id="inputs">
+      <div class="label">If</div>
+      <div class="card branch" class:hit={t.true}>
+        <div class="bhead">
+          <span class="seg" data-part="rule">
+            <button type="button" class:on={open.rule === 'ALL'} onclick={() => setRule(open, 'ALL')}>ALL of these</button>
+            <button type="button" class:on={open.rule === 'ANY'} onclick={() => setRule(open, 'ANY')}>ANY of these</button>
           </span>
-          {#if hit === -1}<span class="now">Applies now</span>{/if}
+          {#if t.true}<span class="now">True now</span>{/if}
         </div>
-      </div>
-      <div class="bar">
-        <button type="button" class="btn" id="addBranch" disabled={open.branches.length >= BRANCH_MAX} onclick={() => addBranch(open)}><Icon name="plus" size={16} /> Add Branch</button>
-        <span class="muted">{open.branches.length} of {BRANCH_MAX} branches</span>
-        <span class="gap"></span>
-        <button type="button" class="btn danger" id="deleteBlock" onclick={() => askDelete(open)}><Icon name="trash-2" size={16} /> Delete Block</button>
+        <div class="rules">
+          {#each open.inputs as i, k}
+            {@const p = inputParts(i)}
+            {#if k}<div class="join">{open.rule === 'ALL' ? 'and' : 'or'}</div>{/if}
+            <div class="input">
+              <button type="button" class="chip wide" data-part="input" onclick={() => pickInput(open, i)}>{p.input}</button>
+              <button type="button" class="chip" data-part="is" onclick={() => pickIs(i)}>{p.is}</button>
+              {#if p.value}<button type="button" class="chip num" data-part="value" onclick={() => pickValue(i)}>{p.value}</button>{/if}
+              {#if open.inputs.length > 1}<button type="button" class="btn danger icon" data-act="removeInput" aria-label="Remove this input" onclick={() => removeInput(open, k)}><Icon name="trash-2" size={16} /></button>{/if}
+            </div>
+          {/each}
+          <div class="add">
+            <button type="button" class="btn quiet small" data-act="addInput" disabled={open.inputs.length >= INPUT_MAX} onclick={() => addInput(open)}><Icon name="plus" size={16} /> Add Input</button>
+            <span class="muted">{open.inputs.length} of {INPUT_MAX} inputs</span>
+          </div>
+        </div>
+        <div class="then">
+          <span class="tag">Then</span><span class="what">{thenWords(open)}</span>
+          <span class="seg" data-part="action">
+            <button type="button" class:on={open.action === 'Turn on'} onclick={() => setAction(open, 'Turn on')}>On</button>
+            <button type="button" class:on={open.action === 'Turn off'} onclick={() => setAction(open, 'Turn off')}>Off</button>
+          </span>
+        </div>
       </div>
     </section>
 
-    <section>
-      <div class="label">Read it back</div>
-      <div class="card read" id="readBack">{#each sentence(open) as line}<p>{line}</p>{/each}</div>
-    </section>
+    {#if stack(open).length > 1}
+      <section id="stack">
+        <div class="label">Stack</div>
+        <div class="card read">
+          {#each stack(open) as b, n}<p class:me={b.id === open.id}>{n + 1}. {sentence(b)}</p>{/each}
+          <p class="muted">Checked in this order. The first one that is true decides. When none is true the output is off.</p>
+        </div>
+      </section>
+    {/if}
+    <div class="bar"><span class="gap"></span><button type="button" class="btn danger" id="deleteBlock" onclick={() => askDelete(open)}><Icon name="trash-2" size={16} /> Delete Block</button></div>
   {:else}
-    <p class="muted" id="logicCount">{station.logic.length} of {LOGIC_MAX} logic blocks used. The controller's memory allows {LOGIC_MAX}. Blocks run in the order listed. Switch a block off to keep its logic without it acting.</p>
+    <p class="muted" id="logicCount">{station.logic.length} of {LOGIC_MAX} logic blocks used. The controller's memory allows {LOGIC_MAX}. Each block is one IF with one output. Blocks on the same output stack, and the first true one in the list decides.</p>
     {#each station.logic as b, n (b.id)}
-      {@const r = result(b)}
-      {@const other = clash(b)}
+      {@const t = truth(b)}
       <div class="card block" data-block={b.id}>
         <div class="head">
           <span class="n">{n + 1}</span>
-          <span class="meta"><strong>{b.name}</strong><span class="muted">{b.output ? `Drives ${outputName(b)}` : 'Result only, for a safety or a lockout to read'} · {b.hoa}</span></span>
-          <Badge word={r.on ? 'Result: On' : 'Result: Off'} tone={r.tone} />
+          <span class="meta"><strong>{b.name}</strong><span class="muted">{b.output ? `Drives ${thenWords(b).replace('turn ', '')}` : 'Result only, for a safety or a lockout to read'} · {b.hoa}</span></span>
+          <Badge word={t.true ? 'True' : 'False'} tone={t.tone} />
           <button type="button" class="switch" class:on={b.enabled} role="switch" aria-checked={b.enabled} aria-label="Switch {b.name} on or off" onclick={() => setEnabled(b, !b.enabled)}><i></i><b>{b.enabled ? 'On' : 'Off'}</b></button>
         </div>
-        <div class="read">{#each sentence(b) as line}<p>{line}</p>{/each}</div>
-        {#if other}<p class="clash">{other.name} drives the same output. Only one block may drive an output: switch one off or change its output.</p>{/if}
+        <div class="read"><p>{sentence(b)}</p>{#if stackSays(b)}<p class="muted stacked">{stackSays(b)}</p>{/if}</div>
         <div class="foot">
           <button type="button" class="btn" data-act="open" onclick={() => (openId = b.id)}>Open</button>
           <button type="button" class="btn quiet" data-act="up" disabled={n === 0} onclick={() => moveBlock(b, -1)}>Move Up</button>
           <button type="button" class="btn quiet" data-act="down" disabled={n === station.logic.length - 1} onclick={() => moveBlock(b, 1)}>Move Down</button>
-          <span class="muted why">{r.why}</span>
+          <span class="muted why">{outputSays(b)}</span>
           <button type="button" class="btn danger" data-act="delete" onclick={() => askDelete(b)}><Icon name="trash-2" size={16} /> Delete</button>
         </div>
       </div>
@@ -143,8 +127,9 @@
   .read { display: flex; flex-direction: column; gap: 3px; font-size: 13px; line-height: 1.4; }
   .block .read { padding: 8px 10px; background: var(--bg-alt-row); border-radius: var(--radius-btn); }
   .card.read { padding: 12px 14px; }
+  .me { font-weight: 600; }
+  .stacked { font-size: 12px; }
   .why { flex: 1; text-align: right; font-size: 12px; }
-  .clash { color: var(--status-fault); font-size: 12px; }
   .foot .btn, .small { min-height: 40px; }
   .switch { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 4px; border: 0; background: transparent; cursor: pointer; font-size: 13px; }
   .switch i { width: 46px; height: 26px; border-radius: 13px; background: var(--status-standby); position: relative; }
@@ -161,8 +146,6 @@
   .join { font-size: 12px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; color: var(--text-secondary); padding-left: 4px; }
   .add { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
   .then .what { flex: 1; font-weight: 600; }
-  .then.plain .what { flex: none; }
-  .then.plain .now { margin-left: auto; }
   .chip { min-height: 40px; padding: 0 12px; border: 1px solid var(--action); border-radius: var(--radius-btn); background: var(--bg-surface); color: var(--action); font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap; }
   .chip.wide { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
 </style>

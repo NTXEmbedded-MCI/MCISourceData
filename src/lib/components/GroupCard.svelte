@@ -32,7 +32,7 @@
     <div class="note muted">{note}</div>
   {:else}
     <!-- Its goal is simply to run. A schedule lockout says when it may. -->
-    <div class="actual">{c.running ? 'On' : 'Off'}</div>
+    <div class="actual word">{c.running ? 'Running' : 'Off'}</div>
     <div class="aim">Goal: {goalSentence(group)}</div>
     <div class="note muted">{allowedWindow(group) ?? 'Whenever it is allowed'}</div>
   {/if}
@@ -53,13 +53,14 @@
   .badges { display: flex; gap: 6px; flex-wrap: wrap; }
   .actual { font-size: 52px; font-weight: 800; letter-spacing: -2px; line-height: 1; margin-top: 8px; }
   .actual small { font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--text-secondary); margin-left: 6px; }
+  .actual.word { font-size: 44px; letter-spacing: -1.5px; }
   .aim { font-size: 15px; font-weight: 600; }
   .note { font-size: 12px; line-height: 1.35; }
   .addons { display: flex; flex-direction: column; gap: 3px; padding-top: 8px; border-top: 1px solid var(--divider); font-size: 12px; }
   .addons > div { display: flex; align-items: center; gap: 6px; }
   .addons :global(svg) { color: var(--status-ok); }
   .addons span { flex: 1; font-weight: 600; }
-  .addons b { font-weight: 600; color: var(--text-secondary); }
+  .addons b { font-weight: 700; font-size: 11px; letter-spacing: .5px; text-transform: uppercase; color: var(--text-secondary); }
   .addons b.ok { color: #3F7A2E; } .addons b.warn { color: #A16207; } .addons b.fault { color: var(--status-fault); } .addons b.ramp { color: var(--status-ramp); }
   .more { margin-top: auto; }
 </style>

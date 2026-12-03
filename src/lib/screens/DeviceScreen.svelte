@@ -10,7 +10,7 @@
   import { deviceStatus, fmt, motionOf, nextUp } from '../data/logic'
   import Sections from '../components/Sections.svelte'
   import { deviceSetup } from '../data/setup'
-  import { nav } from '../stores/nav.svelte'
+  import { mayAct, nav } from '../stores/nav.svelte'
   import { station } from '../data/station.svelte'
   import { acknowledge, manualBlocked, needsReset, reset, resetBlocked, runByHand } from '../data/actions'
   import { prompt } from '../stores/prompt.svelte'
@@ -60,7 +60,7 @@
       </div>
       <Notice needs="Operator" to="acknowledge this fault" built />
     {:else if device.type === 'pump'}
-      {#if session.can('Factory')}
+      {#if mayAct('Factory')}
         <div class="controls" id="manual">
           <span class="label">Manual</span>
           <button type="button" class="btn" data-run="start" disabled={!!blocked || running} onclick={() => askRun(true)}>Start</button>
@@ -72,11 +72,12 @@
     {/if}
   </div>
 
+  {#if session.user?.role === 'Factory' && !nav.editing}<p class="muted preview" id="previewHint"><Icon name="pencil" size={14} /> This is what the customer sees. Tap Edit to show the controls and set-up.</p>{/if}
   {#if nav.editing}<div class="setup" id="setup"><Sections sections={deviceSetup(cls, device)} slug="device-{device.id}" canEdit /></div>{/if}
 
   {#if device.protections.length}
     <section>
-      <div class="label">Its own protections</div>
+      <div class="label">Protections</div>
       <div class="card rows" id="protections">
         {#each device.protections as p (p.name)}
           <div>

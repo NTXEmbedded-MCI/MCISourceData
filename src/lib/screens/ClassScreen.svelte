@@ -6,23 +6,28 @@
   import Icon from '../components/Icon.svelte'
   import PumpIcon from '../components/PumpIcon.svelte'
   import InstrumentList from '../components/InstrumentList.svelte'
-  import Reasons from '../components/Reasons.svelte'
   import type { DeviceClass, Group } from '../data/types'
-  import { classStatus, compareNotes, counts, say, deviceStatus, fmt, motionOf, nextUp, startInhibits } from '../data/logic'
+  import { classStatus, compareNotes, counts, say, deviceStatus, fmt, motionOf, nextUp } from '../data/logic'
   import Sections from '../components/Sections.svelte'
   import { classSetup } from '../data/setup'
   import { routeOf } from '../data/station.svelte'
   import { tap } from '../tap'
-  import { nav } from '../stores/nav.svelte'
+  import { mayAct, nav } from '../stores/nav.svelte'
+  import Notice from '../components/Notice.svelte'
+  import FertNote from '../components/FertNote.svelte'
+  import { flushBlocked, flushNow, FLUSH_SECONDS, wizardNotice } from '../data/actions'
+  import { prompt } from '../stores/prompt.svelte'
+  import { session } from '../stores/session.svelte'
 
   let { group, cls }: { group: Group; cls: DeviceClass } = $props()
   const n = $derived(counts(cls))
   // The device that starts next, if it is one of this class's
   const next = $derived.by(() => { const d = nextUp(group); return d && cls.devices.some((x) => x.id === d.id) ? d : null })
   const status = $derived(classStatus(group, cls))
-  const reasons = $derived(cls.kind === 'pump' ? startInhibits(group, cls) : [])
   const filter = $derived(cls.kind === 'filter')
   let compare = $state(false)
+  const cantFlush = $derived(filter ? flushBlocked(cls) : null)
+  const askFlush = () => prompt.confirm({ title: `Flush ${cls.name} now?`, text: `Each filter flushes in turn, about ${FLUSH_SECONDS} s each. The group keeps running.`, yes: 'Flush Now', run: () => flushNow(cls) })
   const dash = (n: number | undefined, unit: string, decimals = 0) => (n === undefined ? '—' : `${fmt(n, decimals)} ${unit}`)
 </script>
 
@@ -37,9 +42,13 @@
         <div><span class="label">May run at once</span><strong>{cls.maxOn}</strong></div>
       {/if}
     {/if}
-    <span class="flags"><Badge word={status.word} tone={status.tone} /></span>
+    <span class="flags"><Badge word={status.word} tone={status.tone} />
+      {#if filter && mayAct('Operator')}<button type="button" class="btn" id="flushNow" disabled={!!cantFlush} onclick={askFlush}>Flush Now</button>{/if}</span>
   </div>
 
+  {#if session.user?.role === 'Factory' && !nav.editing}<p class="muted preview" id="previewHint"><Icon name="pencil" size={14} /> This is what the customer sees. Tap Edit to show the controls and set-up.</p>{/if}
+  {#if filter}{#if mayAct('Operator') && cantFlush}<p class="muted" id="flushWhy">{cantFlush}</p>{:else if !session.user}<Notice needs="Operator" to="start a flush" built />{/if}{/if}
+  {#if cls.kind === 'fertigation'}<FertNote {cls} />{/if}
   {#if nav.editing}<div class="setup" id="setup"><Sections sections={classSetup(group, cls)} slug="class-{cls.id}" canEdit /></div>{/if}
 
   <section>
@@ -94,10 +103,8 @@
     </section>
   {/if}
 
-  {#if cls.kind === 'pump' && group.goal}
-    <Reasons {reasons} clear={next ? `Nothing is in the way. ${next.name} is next to start when the group asks for more.` : status.word === 'Handed Over' ? 'This class has handed over to a later one.' : 'Nothing is in the way.'} />
-  {/if}
   <InstrumentList ids={cls.instruments} empty="This class uses no instruments of its own. Its devices do." />
+  {#if nav.editing}<div class="addbar"><button type="button" class="btn quiet" id="addDevice" onclick={() => prompt.confirm(wizardNotice('device'))}><Icon name="plus" size={16} /> Add Device</button><span class="muted">Opens the setup wizard.</span></div>{/if}
 </div>
 
 <style>
@@ -106,7 +113,8 @@
   .summary > div { display: flex; flex-direction: column; gap: 1px; }
   .summary strong { font-size: 14px; font-weight: 600; }
   .summary .label, .stats .label { font-size: 10px; }
-  .flags { margin-left: auto; display: flex; gap: 6px; }
+  .flags { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+  .flags .btn { min-height: 40px; }
   .setup { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 2px dashed var(--action); border-radius: var(--radius-card); }
   .devices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
   .dev { display: flex; flex-direction: column; gap: 6px; padding: 14px; }

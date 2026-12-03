@@ -124,3 +124,10 @@ button.card { text-align: left; cursor: pointer; padding: 0; }
 .seg { display: inline-flex; flex: none; border: 1px solid var(--action); border-radius: var(--radius-btn); overflow: hidden; }
 .seg button { min-height: 38px; padding: 0 14px; border: 0; background: var(--bg-surface); color: var(--action); font-weight: 600; font-size: 14px; cursor: pointer; white-space: nowrap; }
 .seg button.on { background: var(--action); color: #fff; }
+
+/* Factory, before Edit: a quiet line saying the page is being shown as the customer sees it */
+.preview { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+
+/* Add Group / Class / Device: a quiet button with a note beside it */
+.addbar { display: flex; align-items: center; gap: 10px; }
+.addbar .btn { min-height: 40px; }

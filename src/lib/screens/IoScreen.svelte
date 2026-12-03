@@ -30,7 +30,7 @@
     <span class="muted">{refused ?? `A forced signal goes back by itself after ${FORCE_MINUTES} min.`}</span>
   </div>
   <div class="card tests" id="testAlarms">
-    <span class="what"><strong>Raise a test alarm</strong><span class="muted">Each behaves like the real thing. Press Soft Fault again for another failed try; at the limit it becomes the hard fault.</span></span>
+    <span class="what"><strong>Test Alarms</strong><span class="muted">Each behaves like the real thing. Press Soft Fault again for another failed try; at the limit it becomes the hard fault.</span></span>
     <span class="buttons">
       {#each TEST_ALARMS as t (t.id)}<button type="button" class="btn quiet" data-test={t.id} title={t.what} disabled={!testAvailable(t.id)} onclick={() => raiseTest(t.id)}>{t.label}</button>{/each}
       <button type="button" class="btn" id="panelReset" title="As if the reset switch on the panel was pressed" disabled={!station.alarms.some((a) => a.severity === 'fault' || a.severity === 'critical')} onclick={() => panelReset()}>Panel Reset Switch</button>

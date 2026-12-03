@@ -7,9 +7,9 @@
   import { station } from '../data/station.svelte'
   import { counts, sortAlarms } from '../data/logic'
   import { clock } from '../stores/clock.svelte'
-  import { display } from '../stores/display.svelte'
+  import { display, showTime } from '../stores/display.svelte'
 
-  const time = $derived(new Date(clock.now).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }))
+  const time = $derived(showTime(clock.now))
   const alarms = $derived(sortAlarms(station.alarms))
   const kind = $derived(!alarms.length ? 'ok' : alarms[0].severity === 'warning' ? 'warn' : 'fault')
   const alarmText = $derived(alarms.length ? `${alarms.length} active ${alarms.length === 1 ? 'alarm' : 'alarms'}` : 'No active alarms')

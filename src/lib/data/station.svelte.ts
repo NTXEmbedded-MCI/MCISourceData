@@ -7,7 +7,7 @@
      Courtyard Fountain    runs whenever it is allowed  (one pump; a schedule lockout allows 8 AM – 6 PM)
    In Irrigation only one Class runs at a time: each hands over to the next when it is at maximum.
    Filters, Fertigation and Line Fill are add-ons of the Irrigation group. */
-import type { Device, DeviceClass, Group, Instrument, InstrumentKind, Station } from './types'
+import type { Device, DeviceClass, Group, Instrument, InstrumentKind, Lockout, Safety, Station, TimeWindow } from './types'
 
 const instruments: Record<string, Instrument> = {}
 let next = 1
@@ -20,6 +20,15 @@ function I(name: string, kind: InstrumentKind, value: number | boolean, unit?: s
 
 /** The id of an instrument already defined, by its name */
 const byName = (name: string) => Object.values(instruments).find((i) => i.name === name)?.id ?? ''
+
+/** A safety with the usual settings: on, shuts its group down, latches at once, may be bypassed */
+export const safety = (name: string, level: Safety['level'], assignedTo: string, watches: string, o: Partial<Safety> = {}): Safety => ({ name, level, assignedTo, watches, enabled: true, delay: 0,
+  reading: '—', closeness: 0, action: 'Shut down the group', restartDelay: 0, maxRestarts: 0, state: 'clear', allowBypass: true, ...o })
+/** The same window every day of the week */
+const daily = (start: string, hours: number): TimeWindow[][] => Array.from({ length: 7 }, () => [{ start, hours }])
+/** A lockout with the usual settings: on, watching a schedule, holding the group off */
+export const lockout = (name: string, o: Partial<Lockout> = {}): Lockout => ({ name, enabled: true, source: 'Schedule', schedule: Array.from({ length: 7 }, () => []), instrument: '', is: 'is below', threshold: 0, deadband: 0,
+  onDelay: 0, offDelay: 0, minMinutes: 0, kind: 'disable', maxDevices: 1, maxSpeed: 80, setpoint: 0, shutdown: 'Group default', notifyEngage: false, notifyRelease: false, engaged: false, ...o })
 
 type DevOpts = Partial<Omit<Device, 'id' | 'name' | 'type' | 'instruments'>> & { extra?: string[] }
 /** Define a device with its run command and running confirmation */
@@ -65,8 +74,8 @@ const irrigation: Group = {
   lineFillSetup: [['Runs one pump from', 'Main Pumps'], ['Start speed', '50 %'], ['Done at', '70 psi, held for 30 s'], ['Gives up after', '60 min (alarm only)']],
   instruments: [discharge, flow, inlet, irrigEnable],
   lockouts: [
-    { name: 'Peak Demand Window', source: 'Schedule', engaged: false, kind: 'limit', action: 'Limits Main Pumps to 2 running', detail: 'Next: today 2:00 PM – 6:00 PM' },
-    { name: 'Wet Well Permissive', source: 'Inlet Pressure', engaged: false, kind: 'disable', action: 'Holds the group off below 3 psi', detail: 'Inlet is 8.4 psi' },
+    lockout('Peak Demand Window', { schedule: daily('14:00', 4), kind: 'limit', maxDevices: 2, notifyEngage: true }),
+    lockout('Wet Well Permissive', { source: 'Instrument', instrument: inlet, is: 'is below', threshold: 3, deadband: 1, onDelay: 5, offDelay: 30, minMinutes: 2, notifyEngage: true, notifyRelease: true }),
   ],
   classes: [
     { id: 'pm-pump', name: 'PM Pump', kind: 'pump', blurb: 'One small pump for small demands. It hands over to the Jockey Pump when it is at maximum.', startType: 'On/Off', sequencing: 'Fixed order', maxOn: 1, instruments: [],
@@ -109,7 +118,7 @@ const pondFill: Group = {
   mode: 'Auto', enabled: true, lineFill: false,
   instruments: [pondLevel, wellLow],
   lockouts: [
-    { name: 'Night Fill Only', source: 'Schedule', engaged: true, kind: 'disable', action: 'Holds the group off during the day', detail: 'Allowed 8:00 PM – 6:00 AM' },
+    lockout('Night Fill Only', { schedule: daily('06:00', 14), engaged: true }),
   ],
   classes: [
     { id: 'well-pumps', name: 'Well Pumps', kind: 'pump', blurb: 'Two well pumps that take turns filling the pond.', startType: 'On/Off', sequencing: 'Least runtime', maxOn: 2, instruments: [wellLow],
@@ -124,7 +133,7 @@ const pondFill: Group = {
 const vacTank = I('Vacuum Tank Level', 'reading', 62, '%')
 
 const vacuum: Group = {
-  id: 'vacuum', name: 'Vacuum Re-Prime', color: '#0F766E',
+  id: 'vacuum', name: 'Vacuum Re-Prime', color: '#0F766E', reprime: true,
   blurb: 'Keeps the suction pipe full of water so the pumps never run dry.',
   goal: { measure: 'Vacuum tank level', unit: '%', target: 60, actual: 62, band: 20, decimals: 0, instrument: vacTank },
   mode: 'Auto', enabled: true, lineFill: false,
@@ -144,7 +153,7 @@ const fountain: Group = {
   mode: 'Auto', enabled: true, lineFill: false,
   instruments: [],
   lockouts: [
-    { name: 'Fountain Hours', source: 'Schedule', engaged: false, kind: 'disable', action: 'Holds the fountain off outside its hours', detail: 'Allowed 8:00 AM – 6:00 PM' },
+    lockout('Fountain Hours', { schedule: daily('18:00', 14) }),
   ],
   classes: [
     { id: 'fountain-pump', name: 'Fountain Pump', kind: 'pump', blurb: 'One pump for the fountain.', startType: 'On/Off', sequencing: 'Fixed order', maxOn: 1, instruments: [],
@@ -168,14 +177,14 @@ export const station: Station = $state({
       why: 'Differential is 7.1 psi; the warning limit is 7.0 psi.', consequence: 'Station running normally. A flush is due.', recovery: 'Clears itself when the differential drops.', acknowledged: false },
   ],
   safeties: [
-    { name: 'Low Discharge Pressure', level: 'Group', assignedTo: 'Irrigation', watches: 'Discharge Pressure', limit: 'Below 70 psi for 10 s', reading: '96 psi', closeness: 12, action: 'Shut down the group', state: 'clear', allowBypass: true },
-    { name: 'High Discharge Pressure', level: 'Group', assignedTo: 'Irrigation', watches: 'Discharge Pressure', limit: 'Above 130 psi for 2 s', reading: '96 psi', closeness: 22, action: 'Shut down the group', state: 'clear', allowBypass: true },
-    { name: 'Low Inlet Pressure', level: 'Group', assignedTo: 'Irrigation', watches: 'Inlet Pressure', limit: 'Below 3 psi for 5 s', reading: '8.4 psi', closeness: 30, action: 'Shut down the group', state: 'clear', allowBypass: true },
-    { name: 'DP Filter Fault', level: 'Group', assignedTo: 'Irrigation', watches: 'Filter differential', limit: 'Above 15 psi for 5 s', reading: '7.1 psi', closeness: 47, action: 'Shut down the group', state: 'warning', allowBypass: true },
-    { name: 'Failed to Start', level: 'Device', assignedTo: 'Main Pump 3', watches: 'Running confirmation', limit: 'Within 10 s', reading: 'No confirmation', closeness: 100, action: 'Take the pump out of service', state: 'tripped', allowBypass: true },
-    { name: 'High Pump Temperature', level: 'Device', assignedTo: 'Main Pump 1', watches: 'Motor temperature', limit: 'Above 200 °F', reading: '148 °F', closeness: 55, action: 'Stop the pump', state: 'clear', allowBypass: true },
-    { name: 'Pond Low-Low Level', level: 'Group', assignedTo: 'Pond Fill', watches: 'Pond Level', limit: 'Below 2 ft for 5 s', reading: '12.1 ft', closeness: 8, action: 'Shut down the group', state: 'clear', allowBypass: true },
-    { name: 'Phase Failure', level: 'Station', assignedTo: 'Whole station', watches: 'Phase monitor', limit: 'Contact open', reading: 'OK', closeness: 0, action: 'Controlled shutdown of every group', state: 'clear', allowBypass: false },
+    safety('Low Discharge Pressure', 'Group', 'Irrigation', 'Discharge Pressure', { threshold: 70, unit: 'psi', above: false, delay: 10, reading: '96 psi', closeness: 12, restartDelay: 60, maxRestarts: 3 }),
+    safety('High Discharge Pressure', 'Group', 'Irrigation', 'Discharge Pressure', { threshold: 130, unit: 'psi', above: true, delay: 2, reading: '96 psi', closeness: 22 }),
+    safety('Low Inlet Pressure', 'Group', 'Irrigation', 'Inlet Pressure', { threshold: 3, unit: 'psi', above: false, delay: 5, reading: '8.4 psi', closeness: 30, restartDelay: 30, maxRestarts: 3 }),
+    safety('DP Filter Fault', 'Group', 'Irrigation', 'Filter differential', { threshold: 15, unit: 'psi', above: true, delay: 5, reading: '7.1 psi', closeness: 47, state: 'warning' }),
+    safety('Failed to Start', 'Device', 'Main Pump 3', 'Running confirmation', { fixed: 'No confirmation', delay: 10, reading: 'No confirmation', closeness: 100, action: 'Take the pump out of service', state: 'tripped' }),
+    safety('High Pump Temperature', 'Device', 'Main Pump 1', 'Motor temperature', { threshold: 200, unit: '°F', above: true, delay: 0, reading: '148 °F', closeness: 55, action: 'Stop the pump', restartDelay: 300, maxRestarts: 2 }),
+    safety('Pond Low-Low Level', 'Group', 'Pond Fill', 'Pond Level', { threshold: 2, unit: 'ft', above: false, delay: 5, reading: '12.1 ft', closeness: 8 }),
+    safety('Phase Failure', 'Station', 'Whole station', 'Phase monitor', { fixed: 'Contact open', delay: 0, reading: 'OK', closeness: 0, action: 'Controlled shutdown of every group', allowBypass: false }),
   ],
   reminders: [
     { item: 'Grease bearings', on: 'Jockey Pump', counts: 'Run hours', interval: 500, current: 488, unit: 'h', lastServiced: 'Aug 14 · J. Alvarez' },
@@ -183,16 +192,14 @@ export const station: Station = $state({
     { item: 'Grease bearings', on: 'Main Pump 1', counts: 'Run hours', interval: 500, current: 212, unit: 'h', lastServiced: 'Sep 30 · M. Chen' },
     { item: 'Service the drive', on: 'Main Pumps', counts: 'Days', interval: 365, current: 141, unit: 'days', lastServiced: 'Jul 01 · M. Chen' },
   ],
+  // Two blocks stack on the injection pump: the stop is listed first, so it wins over the run
   logic: [
-    { id: 'lb1', name: 'Fertigation Injector', enabled: true, hoa: 'Auto', output: byName('Injection Pump Run Command'), onDelay: 10, ifUnavailable: 'Turn output off', notify: 'When it turns off',
-      branches: [
-        { rule: 'ANY', inputs: [{ input: fertTank, is: 'is below', value: 15 }, { input: sharedFault, is: 'is on', value: 0 }], action: 'Turn off' },
-        { rule: 'ALL', inputs: [{ input: flow, is: 'is above', value: 1500 }, { input: irrigEnable, is: 'is on', value: 0 }], action: 'Turn on' },
-      ], otherwise: 'Turn off' },
-    { id: 'lb2', name: 'Low Water Supply', enabled: true, hoa: 'Auto', output: '', onDelay: 5, ifUnavailable: 'Turn output off', notify: 'When it turns on',
-      branches: [
-        { rule: 'ANY', inputs: [{ input: wellLow, is: 'is on', value: 0 }, { input: inlet, is: 'is below', value: 3 }], action: 'Turn on' },
-      ], otherwise: 'Turn off' },
+    { id: 'lb1', name: 'Fertigation Stop', enabled: true, hoa: 'Auto', rule: 'ANY', inputs: [{ input: fertTank, is: 'is below', value: 15 }, { input: sharedFault, is: 'is on', value: 0 }],
+      output: byName('Injection Pump Run Command'), action: 'Turn off', onDelay: 0, ifUnavailable: 'Turn output off', notify: 'When it turns on' },
+    { id: 'lb2', name: 'Fertigation Run', enabled: true, hoa: 'Auto', rule: 'ALL', inputs: [{ input: flow, is: 'is above', value: 1500 }, { input: irrigEnable, is: 'is on', value: 0 }],
+      output: byName('Injection Pump Run Command'), action: 'Turn on', onDelay: 10, ifUnavailable: 'Turn output off', notify: 'Never' },
+    { id: 'lb3', name: 'Low Water Supply', enabled: true, hoa: 'Auto', rule: 'ANY', inputs: [{ input: wellLow, is: 'is on', value: 0 }, { input: inlet, is: 'is below', value: 3 }],
+      output: '', action: 'Turn on', onDelay: 5, ifUnavailable: 'Turn output off', notify: 'When it turns on' },
   ],
   faults: { softLimit: 3, windowMinutes: 60, reset: 'On screen', resetBy: 'Operator' },
 })

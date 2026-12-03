@@ -25,6 +25,7 @@
   import MaintenanceScreen from './lib/screens/MaintenanceScreen.svelte'
   import SettingsScreen from './lib/screens/SettingsScreen.svelte'
   import { fallbackRoute, findNode, routeAllowed, type MenuNode } from './lib/data/menu'
+  import { system } from './lib/stores/system.svelte'
   import LockoutsScreen from './lib/screens/LockoutsScreen.svelte'
   import LogicScreen from './lib/screens/LogicScreen.svelte'
   import { settingsPage } from './lib/data/settings'
@@ -35,7 +36,7 @@
   import { analyticsPage } from './lib/data/analytics'
   import { clock } from './lib/stores/clock.svelte'
   import { display, isIdle } from './lib/stores/display.svelte'
-  import { expire, watchCapacity } from './lib/data/actions'
+  import { expire, watchCapacity, watchLockouts } from './lib/data/actions'
 
   const r = $derived(nav.route)
   const node = $derived(findNode(r)?.node)
@@ -54,6 +55,7 @@
   $effect(() => clock.start())
   $effect(() => {
     expire(clock.now)
+    watchLockouts(clock.now)
     watchCapacity(clock.now)
     if (!display.saver && isIdle(lastTouch, clock.now, display.screensaverMin)) { session.expire(display.screensaverMin); prompt.close(); nav.go(['home']); display.saver = true }   // it always wakes on Home, signed out
   })
@@ -68,7 +70,7 @@
     const slug = n.route[1]
     if (slug === 'current') return station.alarms.length ? `${station.alarms.length} active` : 'No active alarms'
     if (slug === 'safeties') return `${station.safeties.filter((s) => s.state === 'tripped').length} tripped · ${station.safeties.length} in all`
-    if (slug === 'lockouts') { const all = station.groups.flatMap((g) => g.lockouts); return `${all.filter((l) => l.engaged).length} holding off · ${all.length} in all` }
+    if (slug === 'lockouts') { const all = station.groups.flatMap((g) => g.lockouts); return `${all.filter((l) => l.engaged).length} engaged · ${all.length} in all` }
     if (slug === 'maintenance') return `${station.reminders.filter((x) => x.current >= x.interval).length} overdue`
   }
 </script>
@@ -108,4 +110,10 @@
   {#if prompt.current}{#key prompt.current}<Prompt />{/key}{/if}
   {#if announce.urgent.length}<AlarmModal />{/if}
   {#if display.saver}<Screensaver />{/if}
+  {#if system.restarting}<div id="restarting"><strong>Restarting the screen…</strong><span>The pumps keep running.</span></div>{/if}
 </div>
+
+<style>
+  #restarting { position: absolute; inset: 0; z-index: 200; background: #000; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; font-size: 20px; }
+  #restarting span { font-size: 14px; color: var(--nav-inactive); }
+</style>

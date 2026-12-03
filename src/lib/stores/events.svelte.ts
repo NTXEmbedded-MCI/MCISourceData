@@ -1,5 +1,7 @@
 /* Event History: everything that happened, newest first. Alarms raised and cleared, changes people made,
    sign-ins, service and manual control. Actions and sign-in add to it; the first entries are samples. */
+import { showTime } from './display.svelte'
+
 export type EventKind = 'alarm' | 'change' | 'sign-in' | 'service' | 'manual'
 export interface StationEvent { id: number; when: string; kind: EventKind; text: string; by: string }
 
@@ -28,5 +30,5 @@ class Events {
     this.list.unshift({ id: next++, when: stamp(), kind, text, by })
   }
 }
-export const stamp = () => `Today ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
+export const stamp = () => `Today ${showTime(Date.now())}`
 export const events = new Events()

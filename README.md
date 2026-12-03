@@ -1,4 +1,4 @@
-# FloBoy HMI 0.18 (all Svelte)
+# FloBoy HMI 0.25 (all Svelte)
 
 A new, lighter FloBoy HMI written entirely in Svelte, with none of the Prototype 1 code.
 `npm run build` makes one self-contained file, `dist/index.html` (about 350 KB), that runs offline.
@@ -6,7 +6,7 @@ A new, lighter FloBoy HMI written entirely in Svelte, with none of the Prototype
 ## What is in this version
 Home (Home › Group › Class › Device, with add-ons; there is no separate Groups page), Alarms, Analytics (dashboard, Trends, Event History,
 Pump Runtime Records, I/O Diagnostics) and every Settings, System and Utilities page.
-Sign In as Operator or Factory (demo passcode 0000 for both; see src/lib/stores/session.svelte.ts).
+Sign In as Operator or Factory (both passcodes start as 0000; see src/lib/stores/session.svelte.ts).
 Pages show or hide by who is signed in (the SEE table in src/lib/data/menu.ts).
 Classes swap: one Class works at a time, goes to maximum, then hands over to the next after the
 stabilisation time. Pumps inside a Class add up. A lockout (including a schedule) holds a Group off.
@@ -20,14 +20,36 @@ values in Settings with the pencil, and press Edit on a Group, Class or Device p
 set-up there (src/lib/data/setup.ts).
 Display (Settings › Display) is open to everyone: screensaver time, brightness, units and language.
 The screensaver comes on after the idle time and signs the person out.
-Logic Blocks (Settings › Logic Blocks, Factory): up to 4 blocks, each with up to 6 branches of up to 6
-inputs (if, else if, otherwise), ALL or ANY per branch, Hand/Off/Auto, an on/off switch, add, move and
-delete, and the rule read back as sentences (src/lib/data/blocks.ts). A block works out its result
-but does not yet move the sample equipment.
+Logic Blocks (Settings › Logic Blocks, Factory): digital logic. Each block is a single IF with a single
+output (up to 6 inputs, ALL or ANY) and no ELSE. Blocks on the same output stack: they are checked in the
+order listed and the first true one decides; with none true the output is off. Up to 4 blocks, each with
+Hand/Off/Auto and an on/off switch; add, move and delete (src/lib/data/blocks.ts). A block works out its
+result but does not yet move the sample equipment.
 Lockouts (Alarms › Lockouts, open to everyone; the top bar's lockout reminder opens it): every lockout on
-the station, those holding a group off first. Factory can add (up to 6 on a group), change and delete.
+the station, those engaged first. Factory can add (up to 6 on a group), switch on or off, delete, and open
+one to set its source (a time range, or an instrument, which is also how a SCADA command arrives), and
+below that either the weekly schedule or the instrument, its condition, threshold and deadband; then
+on and off delays, minimum time, action (hold off, limit pumps, limit speed, override the setpoint, notify
+only) and weekly schedule (two windows a day). Lockouts engage and release by themselves each second
+(src/lib/data/lockouts.ts); a group that becomes held off stops its pumps and restarts them on release.
 A group whose last class runs at maximum without meeting its goal for a set time (10 min, settable with
 Edit on the group) raises the warning "Goal Not Met at Maximum"; it clears by itself.
+Utilities have working buttons: Restart Screen (Operator), Reset Flow Totals, and on Setup Files Back Up
+Now, Restore Last Backup, Export to USB and Import from USB (src/lib/data/config.ts; a browser saves and
+opens a file where the panel would use the USB stick). Network asks for a Wi-Fi network and password
+when Wi-Fi is chosen. Operator can start a filter flush with Flush Now on the Filters page.
+Date and time (time zone, date format, 12- or 24-hour) are set on Settings › System › About and used by
+the top bar, the screensaver and Event History. Event History and the monthly flow report export as CSV
+for someone signed in. Operator can run a vacuum re-prime from its group page. A fertigation add-on
+says which logic block controls it.
+Passcodes are changed from the Sign Out pop-up (your own; Factory can also reset the Operator's).
+Settings › System › About has Check for Update beside the version, then Update Now (simulated).
+Station Safeties: Factory can open a safety to change its limit, delay, response and restarts, switch
+one on or off (except one that may never be bypassed), and add or delete up to 4 user-defined safeties
+(src/lib/data/safeties.ts). On a Group, Class or Device page Factory sees what the customer sees until
+Edit is tapped; the controls and set-up show while editing.
+Factory has Add Group (Home), Add Class and Add Device (with Edit), which lead to the setup wizard; the
+wizard is not built yet. Line Fill is hidden from someone signed out. Filters show as numbered rows.
 All values are sample data; actions change the sample station (src/lib/data/actions.ts) and nothing is
 saved when the page reloads.
 Not yet: the setup wizard (adding or removing groups, classes, devices and signals), setup files,

@@ -1,7 +1,7 @@
 /* What the screens say about the station, worked out from the model. Pure functions, unit-tested
    (tests/unit/logic.test.ts). Wording follows the Interface Standards Guide: Standby (never Idle), OK,
    and Warning for anything an operator sees. */
-import type { Alarm, Device, DeviceClass, Group, Severity, Station } from './types'
+import { LOCKOUT_KINDS, type Alarm, type Device, type DeviceClass, type Group, type Lockout, type Severity, type Station, type TimeWindow } from './types'
 import { display } from '../stores/display.svelte'
 
 export type Tone = 'ok' | 'ramp' | 'standby' | 'warn' | 'fault'
@@ -58,6 +58,32 @@ export function withinBand(g: Group): boolean {
 }
 
 export const heldOffBy = (g: Group) => g.lockouts.find((l) => l.engaged && l.kind === 'disable')
+/** The engaged lockout that restricts the Group most: holding it off beats limiting pumps, which beats a speed
+    ceiling, which beats a setpoint override. Null when none is engaged. */
+export const ruling = (g: Group): Lockout | null => g.lockouts.filter((l) => l.engaged).sort((a, b) => LOCKOUT_KINDS.indexOf(b.kind) - LOCKOUT_KINDS.indexOf(a.kind))[0] ?? null
+
+/** "14:00" → "2:00 PM" (or "14:00" when the station shows 24-hour time) */
+export function clockWords(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number)
+  if (display.timeFormat === '24-hour') return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+export const minutesOf = (hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); return h * 60 + m }
+/** When a window ends, as a time of day */
+export const windowEnd = (w: TimeWindow) => { const e = (minutesOf(w.start) + Math.round(w.hours * 60)) % 1440; return `${String(Math.floor(e / 60)).padStart(2, '0')}:${String(e % 60).padStart(2, '0')}` }
+/** "2:00 PM – 6:00 PM" */
+export const windowWords = (w: TimeWindow) => `${clockWords(w.start)} – ${clockWords(windowEnd(w))}`
+/** The one window a schedule repeats every day, if that is all it is */
+export function everyDay(schedule: TimeWindow[][]): TimeWindow | null {
+  const first = schedule[0]?.[0]
+  return first && schedule.every((d) => d.length === 1 && d[0].start === first.start && d[0].hours === first.hours) ? first : null
+}
+/** For a lockout that holds a Group off by schedule: when the Group may run, "Allowed 8:00 PM – 6:00 AM" */
+export function allowedBy(l: Lockout): string | null {
+  if (l.source !== 'Schedule') return null
+  const w = everyDay(l.schedule)
+  return w ? `Allowed ${clockWords(windowEnd(w))} – ${clockWords(w.start)}` : 'Allowed by its weekly schedule'
+}
 const pumps = (g: Group) => g.classes.filter((c) => c.kind === 'pump').flatMap((c) => c.devices)
 export const isFaulted = (g: Group) => pumps(g).length > 0 && pumps(g).every((d) => d.state === 'faulted')
 
@@ -89,8 +115,9 @@ export function goalProgress(g: Group): { percent: number; text: string } | null
 export function classStatus(g: Group, c: DeviceClass): Status {
   const n = counts(c)
   if (c.devices.length && c.devices.every((d) => d.state === 'faulted')) return { word: 'Fault', tone: 'fault' }
-  if (c.kind === 'filter') return n.running ? { word: 'Flushing', tone: 'ramp' } : { word: 'OK', tone: 'ok' }
-  if (c.kind === 'fertigation') return n.running ? { word: 'Injecting', tone: 'ok' } : { word: 'Off', tone: 'standby' }
+  // An add-on is On (switched on, ready), Off, or doing its work right now: Flushing or Running
+  if (c.kind === 'filter') return n.running ? { word: 'Flushing', tone: 'ramp' } : { word: 'On', tone: 'ok' }
+  if (c.kind === 'fertigation') return n.running ? { word: 'Running', tone: 'ok' } : { word: 'Off', tone: 'standby' }
   if (!g.goal) return n.running ? { word: 'Running', tone: 'ok' } : { word: 'Standby', tone: 'standby' }
   // One Class works at a time. The ones before it in the order have handed over; the ones after wait.
   const order = g.classes.filter((x) => x.kind === 'pump'), active = activeClass(g)
@@ -194,7 +221,7 @@ export function startInhibits(g: Group, c?: DeviceClass): string[] {
   if (g.mode !== 'Auto') out.push(`The group is in ${g.mode}, so nothing starts automatically.`)
   if (!g.enabled) out.push('The group is not enabled.')
   const lock = heldOffBy(g)
-  if (lock) out.push(`Locked out by "${lock.name}". ${lock.detail}.`)
+  if (lock) out.push(`Locked out by "${lock.name}".${allowedBy(lock) ? ` ${allowedBy(lock)}.` : ''}`)
   if (g.goal && withinBand(g)) {
     const { actual, unit, band, decimals } = g.goal
     out.push(`The goal is met: ${say(actual, unit, decimals)} is within ${say(band, unit, 0, { gap: true, trim: true })} of ${say(setpointInForce(g)!, unit, 0, { trim: true })}.`)
@@ -247,7 +274,8 @@ export function addOns(g: Group): { id: string; name: string; status: Status }[]
 
 /** When a Group is allowed to run, from its schedule lockout: "Allowed 8:00 AM – 6:00 PM" */
 export function allowedWindow(g: Group): string | null {
-  return g.lockouts.find((l) => l.source === 'Schedule' && l.kind === 'disable')?.detail ?? null
+  const l = g.lockouts.find((x) => x.enabled && x.source === 'Schedule' && x.kind === 'disable')
+  return l ? allowedBy(l) : null
 }
 
 /** Home: what needs someone, in words */

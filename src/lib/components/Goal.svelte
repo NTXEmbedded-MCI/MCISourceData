@@ -13,12 +13,12 @@
     {@const a = shown(group.goal.actual, group.goal.unit, group.goal.decimals)}
     <div class="actual num">{fmt(a.n, a.decimals)}<small>{a.unit}</small></div>
     <div class="aim">
-      <span class="label">{group.lineFill ? 'Temporary goal: Line Fill' : group.goal.measure}</span>
+      <span class="label">{group.lineFill ? 'Line Fill' : group.goal.measure}</span>
       <strong>Goal: {goalSentence(group)}</strong>
     </div>
   {:else}
-    <div class="actual">{counts(group).running ? 'On' : 'Off'}</div>
-    <div class="aim"><span class="label">Runs when allowed</span><strong>Goal: {goalSentence(group)}</strong><span class="muted">{allowedWindow(group) ?? ''}</span></div>
+    <div class="actual">{counts(group).running ? 'Running' : 'Off'}</div>
+    <div class="aim"><span class="label">Run</span><strong>Goal: {goalSentence(group)}</strong><span class="muted">{allowedWindow(group) ?? ''}</span></div>
   {/if}
   <Badge word={status.word} tone={status.tone} />
 </div>

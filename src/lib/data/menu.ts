@@ -59,25 +59,20 @@ export const MENU: MenuNode[] = [
   { label: 'Settings', icon: 'settings', route: S, blurb: 'How the station is set up.', children: [
     page(S, 'display', 'Display', 'monitor', 'Screensaver, logo, brightness, units and language. Open to everyone.'),
     page(S, 'io-mapping', 'I/O Mapping', 'cpu', 'Every signal the station reads or writes, defined once.'),
-    page(S, 'add-ons', 'Add-Ons', 'package-2', 'Every add-on on the station and the group it belongs to.'),
-    page(S, 'water-quality', 'Water Quality', 'test-tube', 'Water chemistry readings and their limits.'),
-    page(S, 'pid', 'P&ID Editor', 'layout-panel-left', 'Builds the station graphic.'),
-    page(S, 'logic', 'Logic Blocks', 'git-branch', 'Site rules built on the screen: if, else if, otherwise.'),
+    page(S, 'logic', 'Logic Blocks', 'git-branch', 'Site rules built on the screen. One IF per block; blocks stack.'),
     page(S, 'email', 'Email Setup', 'mail', 'Who is told when something happens.'),
     page(S, 'controller', 'Irrigation Controller', 'radio-tower', 'The link to the system that asks for water.'),
     { label: 'System', icon: 'server', route: SYS, blurb: 'About this panel.', children: [
       page(SYS, 'about', 'About', 'info', 'What this panel is, who built it and who to call.'),
       page(SYS, 'cloud', 'Cloud Connection Status', 'cloud', 'Whether the panel is talking to everything it depends on.'),
-      page(SYS, 'documents', 'Cloud Document Management', 'file-text', 'Manuals in, reports out.'),
-      page(SYS, 'maintenance-log', 'Maintenance Log', 'clipboard-list', 'What was done to this station, by whom and when.'),
+      page(SYS, 'documents', 'Documents', 'file-text', 'Manuals in, reports out.'),
       page(SYS, 'network', 'Network', 'network', 'How the panel is connected.'),
-      page(SYS, 'data', 'Data', 'database', 'How long records are kept.'),
+      page(SYS, 'data', 'Data Retention', 'database', 'How long records are kept.'),
     ] },
     { label: 'Utilities', icon: 'wrench', route: UTIL, blurb: 'Deliberate, out-of-the-ordinary actions.', children: [
-      page(UTIL, 'remote-shutdown', 'Remote Shutdown', 'power-off', 'Whether something outside the panel told the station to stop.'),
       page(UTIL, 'flow-totals', 'Reset Flow Totals', 'rotate-ccw', 'Zeroes the flow counters. These numbers are billed against.'),
-      page(UTIL, 'reboot', 'PC Reboot', 'refresh-cw', 'Restarts the screen. The pumps keep running.'),
-      page(UTIL, 'setup-files', 'Setup Files', 'file-cog', 'Templates, backups and the setup wizard.'),
+      page(UTIL, 'reboot', 'Restart Screen', 'refresh-cw', 'Restarts the screen. The pumps keep running.'),
+      page(UTIL, 'setup-files', 'Setup Files', 'file-cog', 'Back up, restore, export and import the configuration.'),
     ] },
   ] },
 ]
@@ -87,11 +82,11 @@ export const MENU: MenuNode[] = [
    Factory sees everything, including I/O Diagnostics. */
 const SEE: Record<string, Role> = {
   'analytics/io': 'Factory',
-  'settings/water-quality': 'Operator', 'settings/email': 'Operator', 'settings/controller': 'Operator',
-  'settings/pid': 'Factory', 'settings/logic': 'Factory',
-  'settings/system/documents': 'Operator', 'settings/system/maintenance-log': 'Operator',
+  'settings/email': 'Operator', 'settings/controller': 'Operator',
+  'settings/logic': 'Factory',
+  'settings/system/documents': 'Operator',
   'settings/system/network': 'Factory', 'settings/system/data': 'Factory',
-  'settings/utilities/remote-shutdown': 'Operator', 'settings/utilities/reboot': 'Operator',
+  'settings/utilities/reboot': 'Operator',
   'settings/utilities/flow-totals': 'Factory', 'settings/utilities/setup-files': 'Factory',
 }
 const mark = (nodes: MenuNode[]) => nodes.forEach((n) => { n.see = SEE[n.route.join('/')]; if (n.children) mark(n.children) })

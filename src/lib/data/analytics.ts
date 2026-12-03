@@ -2,7 +2,7 @@
    The pages behind the cards are still to be built. */
 import { station } from './station.svelte'
 import { fmt, shown, sortAlarms, type Tone } from './logic'
-import type { SettingsPage } from './settings'
+import { flowCounters, type SettingsPage } from './settings'
 import type { Group } from './types'
 
 export interface AnalyticsTile {
@@ -79,13 +79,19 @@ export function trend(g: Group, range: RangeId): Trend | null {
     low: Math.min(...data), high: Math.max(...data), average: round(data.reduce((a, b) => a + b, 0) / data.length), inBand }
 }
 
+/** Sample months, newest first */
+const MONTHLY = [['Month', 'Station flow', 'Busiest day', 'Pump hours'], ['Nov 2026', '4,120,000 gal', 'Nov 03 · 212,000 gal', '412 h'], ['Oct 2026', '5,640,000 gal', 'Oct 09 · 268,000 gal', '566 h'], ['Sep 2026', '6,980,000 gal', 'Sep 02 · 301,000 gal', '702 h']]
+/** Rows as a CSV file's text. Every value is quoted, so commas and quotes inside one are safe. */
+export const csv = (rows: string[][]) => rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(',')).join('\r\n') + '\r\n'
+
 /* ── Report pages drawn by the same screen as Settings ────────────────── */
 const reports: Record<string, () => Omit<SettingsPage, 'slug'>> = {
   runtime: () => ({ role: 'Everyone', sections: [
     ...station.groups.map((g) => ({ title: g.name, columns: ['Pump', 'Class', 'Hours', 'Starts', 'Since service', 'Now'],
       table: g.classes.flatMap((c) => c.devices.filter((d) => d.type === 'pump').map((d) => [d.name, c.name, fmt(d.hours), fmt(d.starts), `${fmt(d.hoursSinceService)} h`, d.state === 'running' ? 'Running' : d.state === 'faulted' ? 'Fault' : 'Stopped'])) })),
-    { title: 'Flow totals', columns: ['Counter', 'Value', 'Last reset', 'By'], table: [['Station Flow, this year', '48,210,000 gal', 'Jan 01', 'M. Chen'], ['Station Flow, life to date', '212,940,000 gal', 'Never', '—']] },
-  ] }),
+    { title: 'Flow', ...flowCounters() },
+    { title: 'Monthly Report', note: 'Totals for each month. The report is also emailed at the end of the month (Settings › Email Setup).', columns: MONTHLY[0], table: MONTHLY.slice(1) },
+  ], actions: [{ id: 'exportReport', label: 'Export Monthly Report', needs: 'Operator', why: null, kind: 'export', file: () => ({ name: 'monthly-flow-report.csv', text: csv(MONTHLY), type: 'text/csv' }) }] }),
 }
 export function analyticsPage(slug: string): SettingsPage | null {
   const page = reports[slug]?.()
