@@ -1,4 +1,4 @@
-# FloBoy HMI 0.25 (all Svelte)
+# FloBoy HMI 0.27 (all Svelte)
 
 A new, lighter FloBoy HMI written entirely in Svelte, with none of the Prototype 1 code.
 `npm run build` makes one self-contained file, `dist/index.html` (about 350 KB), that runs offline.
@@ -50,6 +50,9 @@ one on or off (except one that may never be bypassed), and add or delete up to 4
 Edit is tapped; the controls and set-up show while editing.
 Factory has Add Group (Home), Add Class and Add Device (with Edit), which lead to the setup wizard; the
 wizard is not built yet. Line Fill is hidden from someone signed out. Filters show as numbered rows.
+The app fills whatever screen it is on. When the page area is under 500 px wide (a phone, or a narrow
+window), cards stack, the carousel arrows go, rows wrap, the menu becomes icons and opens over the page
+(the narrow rules are at the end of src/styles/theme.css).
 All values are sample data; actions change the sample station (src/lib/data/actions.ts) and nothing is
 saved when the page reloads.
 Not yet: the setup wizard (adding or removing groups, classes, devices and signals), setup files,

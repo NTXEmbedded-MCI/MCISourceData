@@ -11,7 +11,7 @@ class System {
   /** The last backup: who took it, the configuration as text, and the newest event at that moment */
   backup = $state<{ when: string; by: string; data: string; mark: number } | null>(null)
   /** The screen's software, and where a check for a newer one stands */
-  version = $state('0.25.0')
+  version = $state('0.27.0')
   update = $state<{ state: 'unchecked' | 'checking' | 'current' | 'available' | 'installing'; version?: string; checked?: number }>({ state: 'unchecked' })
   /** What the last restore or import did, shown on Setup Files */
   note = $state('')

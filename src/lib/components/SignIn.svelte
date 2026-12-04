@@ -95,7 +95,7 @@
 
 <style>
   .scrim { position: absolute; inset: 0; z-index: 50; background: var(--scrim); display: grid; place-items: center; }
-  .box { width: 340px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .box { width: 340px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
   .head { display: flex; align-items: center; justify-content: space-between; }
   h2 { font-size: 18px; font-weight: 700; }
   .x { width: 40px; height: 40px; display: grid; place-items: center; border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; margin: -6px -8px -6px 0; }

@@ -356,7 +356,7 @@ export function restartScreen(now = Date.now()): boolean {
 
 export const CHECK_SECONDS = 2
 /** The newer version the sample update server offers. Once it is installed there is nothing newer. */
-const OFFERED = '0.25.1'
+const OFFERED = '0.27.1'
 /** Ask whether newer software is available. Anyone signed in may check. */
 export function checkForUpdate(): boolean {
   if (!session.can('Operator') || system.update.state === 'checking' || system.update.state === 'installing') return false

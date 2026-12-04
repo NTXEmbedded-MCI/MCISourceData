@@ -35,7 +35,7 @@
   </div>
   <img src={display.logo ?? logo} alt={display.logo ? 'Logo' : 'FloBoy'} id="topLogo" />
   <div class="right">
-    <span class="conn" id="connection"><span class="light" class:down={!station.connected}></span>{station.connected ? 'Connected' : 'Link Down'}</span>
+    <span class="conn" id="connection"><span class="light" class:down={!station.connected}></span><span class="word">{station.connected ? 'Connected' : 'Link Down'}</span></span>
     <span class="pipe" aria-hidden="true">|</span>
     <span class="when"><span class="time num" id="clock">{time}</span><span class="date num">{date}</span></span>
   </div>
@@ -60,4 +60,11 @@
   .conn { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: .35px; text-transform: uppercase; white-space: nowrap; }
   .light { width: 8px; height: 8px; border-radius: 50%; background: var(--status-ok); }
   .light.down { background: var(--status-fault); }
+  /* A phone-width window: the buttons, the light and the time. The logo, the word and the date give way. */
+  @media (max-width: 599px) {
+    .top-bar { padding: 0 10px; column-gap: 8px; grid-template-columns: minmax(0, 1fr) auto; }
+    img, .word, .pipe, .date { display: none; }
+    .left { min-width: 0; overflow: hidden; }
+    .pill { padding: 0 8px; }
+  }
 </style>

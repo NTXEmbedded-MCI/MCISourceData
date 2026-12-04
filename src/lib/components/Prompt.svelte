@@ -70,7 +70,7 @@
 
 <style>
   .scrim { position: absolute; inset: 0; z-index: 50; background: var(--scrim); display: grid; place-items: center; }
-  .box { width: 340px; max-height: 580px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .box { width: 340px; max-width: calc(100vw - 16px); max-height: min(580px, calc(100vh - 16px)); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
   .box.wide { width: 640px; }
   .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   h2 { font-size: 18px; font-weight: 700; line-height: 1.25; }
@@ -97,4 +97,11 @@
   .options button.on { border-color: var(--action); color: var(--action); }
   .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
   .actions.one { grid-template-columns: 1fr; }
+  /* A phone-width window: the keyboard's keys share the width */
+  @media (max-width: 660px) {
+    .board > div { gap: 3px; }
+    .board button, .board .fn, .board .space, .board > div:last-child button:not(.fn):not(.space) { width: auto; flex: 1 1 0; min-width: 0; font-size: 14px; }
+    .board .space { flex: 3 1 0; }
+    .board .fn, .board .space { font-size: 10px; }
+  }
 </style>

@@ -59,6 +59,10 @@
     watchCapacity(clock.now)
     if (!display.saver && isIdle(lastTouch, clock.now, display.screensaverMin)) { session.expire(display.screensaverMin); prompt.close(); nav.go(['home']); display.saver = true }   // it always wakes on Home, signed out
   })
+  // A phone-width window: the menu becomes icons when the window gets that narrow, and opens again when it widens
+  let width = $state(1024)
+  $effect(() => { const narrow = width < 500; if (narrow !== nav.narrow) { nav.narrow = narrow; nav.menuOpen = !narrow } })
+
   // Any touch counts as activity
   const touched = () => (lastTouch = Date.now())
 
@@ -75,7 +79,7 @@
   }
 </script>
 
-<svelte:window onpointerdowncapture={touched} onkeydowncapture={touched} />
+<svelte:window bind:innerWidth={width} onpointerdowncapture={touched} onkeydowncapture={touched} />
 
 <div class="shell">
   <Header />

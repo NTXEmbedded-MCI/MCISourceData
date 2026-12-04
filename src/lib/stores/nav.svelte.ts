@@ -15,7 +15,10 @@ class Nav {
   /** Menu sections the person has folded shut while on them, by route */
   shut = $state<Record<string, boolean>>({})
 
-  go(route: Route) { this.route = route; this.editing = false }
+  /** The window is phone-width: the menu starts as icons and closes again once it has taken you somewhere */
+  narrow = $state(false)
+
+  go(route: Route) { this.route = route; this.editing = false; if (this.narrow) this.menuOpen = false }
   /** A tap on a menu item. Going somewhere new opens its section. Tapping the section you are already on
       folds its list away, and tapping it again unfolds it; you stay on the page either way. */
   tap(route: Route, hasChildren: boolean) {

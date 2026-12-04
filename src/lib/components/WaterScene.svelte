@@ -2,9 +2,15 @@
      on the surface, and drops that fall and ripple out. Inline SVG + CSS only. -->
 <script lang="ts">
   import { WAVES, FALLS, GLINTS } from '../display/scene'
+
+  // The scene is drawn 1024×600 and scaled up, from its centre, to cover a larger screen
+  let w = $state(1024), h = $state(600)
+  const scale = $derived(Math.max(1, w / 1024, h / 600))
 </script>
 
-<div class="water">
+<svelte:window bind:innerWidth={w} bind:innerHeight={h} />
+
+<div class="water" style:transform="translate(-50%, -50%) scale({scale})">
   <svg class="sky" viewBox="0 0 1024 600" width="1024" height="600" aria-hidden="true">
     <defs>
       <linearGradient id="ws-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000000" /><stop offset=".7" stop-color="#000A14" /><stop offset="1" stop-color="#001226" /></linearGradient>
@@ -26,7 +32,7 @@
 </div>
 
 <style>
-  .water { position: absolute; inset: 0; }
+  .water { position: absolute; left: 50%; top: 50%; width: 1024px; height: 600px; }
   .sky, .wave { position: absolute; left: 0; top: 0; }
   .wave { animation: slide linear infinite; }
   .wave.reverse { animation-direction: reverse; }

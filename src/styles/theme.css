@@ -1,4 +1,4 @@
-/* Shell-wide styles: design tokens, the fixed 1024×600 HMI frame, and the few shared building blocks
+/* Shell-wide styles: design tokens, the frame that fills whatever screen it is on (the HMI is 1024×600), and the few shared building blocks
    every screen uses (cards, labels, rows, badges). Colours follow the FloBoy Interface Standards Guide v4.0.
    Speed rules for the HMI's processor: no hover or pressed looks, no transitions, no shadows, and as few
    elements per screen as the content allows. */
@@ -74,7 +74,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html, body { width: 1024px; height: 600px; overflow: hidden; overflow: clip; margin: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; overflow: clip; margin: 0; }
 body {
   background: var(--bg-page); color: var(--text-primary); font-size: 13px; line-height: 1.4;
   font-family: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -84,7 +84,8 @@ button { font-family: inherit; font-size: inherit; color: inherit; touch-action:
 h1, h2, h3, p { margin: 0; }
 
 /* Frame */
-.shell { width: 1024px; height: 600px; display: flex; flex-direction: column; position: relative; }
+/* The app fills the screen: full width and full height, on the 1024×600 HMI or a larger monitor */
+.shell { width: 100%; height: 100vh; display: flex; flex-direction: column; position: relative; }
 .shell-body { flex: 1; min-height: 0; display: flex; }
 .content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .screen { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 20px; display: flex; flex-direction: column; gap: 12px; }
@@ -131,3 +132,60 @@ button.card { text-align: left; cursor: pointer; padding: 0; }
 /* Add Group / Class / Device: a quiet button with a note beside it */
 .addbar { display: flex; align-items: center; gap: 10px; }
 .addbar .btn { min-height: 40px; }
+
+/* ── Narrow screens ──────────────────────────────────────────────────────
+   When the page area is under 500 px wide (a phone, or a narrow window), everything stacks: Group cards
+   and device cards go one above another with no carousel buttons, grids become one column, and rows
+   wrap. The page scrolls up and down, never sideways. The rule follows the page area, not the window, so
+   it also applies when the open menu leaves little room. */
+.content { container: content / inline-size; }
+@container content (max-width: 499px) {
+  .content .screen { padding: 4px 10px 16px; }
+  .content .grid-2, .content .grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .content .screen .wide { grid-column: auto; }
+  /* Home: the Group cards stack, and the arrows go */
+  .content .screen #groupCards { flex: none; flex-direction: column; overflow: visible; }
+  .content .screen #groupCards > * { flex: none; }
+  .content .screen #groupCards .addcard { min-height: 110px; }
+  .content .screen #groupPager { display: none; }
+  .content .screen .top { flex-wrap: wrap; }
+  /* Rows of things wrap onto the next line */
+  .content .screen .rows > *, .content .screen .bar, .content .screen .head, .content .screen .foot, .content .screen .controls, .content .screen .facts,
+  .content .screen .summary, .content .screen .state, .content .screen .win, .content .screen .day, .content .screen .input, .content .screen .bhead,
+  .content .screen .then, .content .screen .filters, .content .screen .addbar, .content .screen .fillhead, .content .screen .actions, .content .screen .act,
+  .content .screen .how, .content .screen .tests, .content .screen .buttons, .content .screen .chips, .content .screen .modes, .content .screen .prot,
+  .content .page-head { flex-wrap: wrap; }
+  .content .screen .facts, .content .screen .summary { gap: 10px 20px; }
+  .content .screen .rows .v { text-align: left; }
+  /* Device cards, figures and schedules: one column */
+  .content .screen .devices { grid-auto-flow: row; }
+  .content .screen .cls .facts, .content .screen .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .content .screen .windows { flex-basis: 100%; }
+  /* A Class row: the bar drops under the name */
+  .content .screen .cls .row, .content .screen .cls .qdev { flex-wrap: wrap; }
+  .content .screen .cls .name { width: auto; flex: 1; }
+  .content .screen .cls .segs { order: 5; flex: 0 0 100%; }
+  .content .screen .cls .status { width: auto; }
+  .content .screen .cls .quick { padding-left: 12px; }
+  /* Fixed-width columns give way */
+  .content .screen .how, .content .screen .b, .content .screen .act, .content .screen .what { width: auto; }
+  .content .screen .what { flex: 1 1 100%; }
+  /* Tables scroll inside their own card */
+  .content .screen .table, .content .screen #compare { overflow-x: auto; }
+  .content .screen .chip.wide { flex: 1 1 100%; }
+  .content .screen h1, .content .page-head h1 { font-size: 20px; }
+  /* Nothing may be wider than the page */
+  .content .screen > *, .content .screen section > * { min-width: 0; max-width: 100%; }
+  .content .screen .opt, .content .screen .stats, .content .screen .goal, .content .screen .row, .content .screen .me, .content .screen .links { flex-wrap: wrap; }
+  .content .screen .how { flex: 1 1 100%; min-width: 0; }
+  .content .screen .block .meta, .content .screen .opt .what { flex: 1 1 60%; }
+  .content .screen .stats { gap: 10px 20px; }
+  .content .screen .chips, .content .screen .modes, .content .screen .seg { max-width: 100%; flex-wrap: wrap; }
+  .content .screen .note { flex-wrap: wrap; }
+  .content .screen .goal .aim { flex: 1 1 140px; }
+}
+/* A phone-width window: the menu starts as icons, and opened it lies over the page instead of squeezing it */
+@media (max-width: 499px) {
+  .shell-body:has(.sidebar:not(.collapsed)) { padding-left: 68px; }
+  .sidebar:not(.collapsed) { position: absolute; z-index: 45; left: 0; top: var(--header-h); bottom: 0; }
+}
