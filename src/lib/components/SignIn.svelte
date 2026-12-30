@@ -4,7 +4,8 @@
   import Icon from './Icon.svelte'
   import { session, USERS, type Role, type User } from '../stores/session.svelte'
 
-  let who = $state<User | null>(null)
+  let who = $state<User | null>(USERS.find((u) => u.role === session.askingAs) ?? null)
+  session.askingAs = null
   let code = $state('')
   let wrong = $state(false)
 
@@ -67,7 +68,7 @@
       <div class="links" id="passcodeLinks">
         {#if done}<span class="ok" id="passcodeDone"><Icon name="check" size={14} /> {done}</span>{/if}
         <button type="button" class="link" data-change={session.user.role} onclick={() => change(session.user!.role)}>Change My Passcode</button>
-        {#if session.user.role === 'Factory'}<button type="button" class="link" data-change="Operator" onclick={() => change('Operator')}>Reset Operator Passcode</button>{/if}
+        {#if session.user.role === 'Factory'}<button type="button" class="link" data-change="Operator" onclick={() => change('Operator')}>Change Operator Passcode</button>{/if}
       </div>
     {:else if !who}
       <p class="muted">Who is signing in?</p>

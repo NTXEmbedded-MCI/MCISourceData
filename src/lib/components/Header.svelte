@@ -1,5 +1,5 @@
 <!-- Top bar (guide §6.5): the buttons together on the left (alarm pill only while an alarm is active, lockout indicator
-     only while a lockout is engaged, a reminder while any safety is bypassed or any signal is forced, logo, then on the right the connection state (plain text and a light, since it is not a button), a pipe, and the clock). The alarm pill opens Current Alarms from anywhere. -->
+     only while a lockout is engaged, a reminder while any safety is bypassed or any signal is forced, logo, then on the right the connection state (a light and a word; tapping it opens what the panel is talking to), a pipe, and the clock). The alarm pill opens Current Alarms from anywhere. -->
 <script lang="ts">
   import Icon from './Icon.svelte'
   import logo from '../assets/floboy-logo-white.png'
@@ -9,6 +9,8 @@
   import { clock, countdown } from '../stores/clock.svelte'
   import { display, showDate, showTime } from '../stores/display.svelte'
   import { forces } from '../stores/edits.svelte'
+  import { prompt } from '../stores/prompt.svelte'
+  import { links as LINKS } from '../data/settings'
 
   const alarms = $derived(sortAlarms(station.alarms))
   const worst = $derived(alarms[0]?.severity)
@@ -16,6 +18,7 @@
 
   const bypassed = $derived(station.safeties.filter((s) => s.state === 'bypassed').length)
   const forcedUntil = $derived(Math.min(...Object.values(forces.list).map((f) => f.until)))
+  const links = () => prompt.info({ title: station.connected ? 'Connected' : 'Link Down', text: 'What this panel is talking to. The station keeps running its pumps without any of these.', rows: LINKS() })
   const time = $derived(showTime(clock.now, true))
   const date = $derived(showDate(clock.now))
 </script>
@@ -35,7 +38,7 @@
   </div>
   <img src={display.logo ?? logo} alt={display.logo ? 'Logo' : 'FloBoy'} id="topLogo" />
   <div class="right">
-    <span class="conn" id="connection"><span class="light" class:down={!station.connected}></span><span class="word">{station.connected ? 'Connected' : 'Link Down'}</span></span>
+    <button type="button" class="conn" id="connection" aria-label="Connection status" onclick={links}><span class="light" class:down={!station.connected}></span><span class="word">{station.connected ? 'Connected' : 'Link Down'}</span></button>
     <span class="pipe" aria-hidden="true">|</span>
     <span class="when"><span class="time num" id="clock">{time}</span><span class="date num">{date}</span></span>
   </div>
@@ -56,8 +59,7 @@
   button.pill { cursor: pointer; }
   .warn { background: rgba(245,158,11,.22); border-color: var(--status-warn); }
   .alarm { background: rgba(210,38,48,.30); border-color: var(--status-fault); }
-  /* A status, not something to tap: no box around it */
-  .conn { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; letter-spacing: .35px; text-transform: uppercase; white-space: nowrap; }
+  .conn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px; border: 1px solid rgba(255,255,255,.28); border-radius: var(--radius-btn); background: rgba(255,255,255,.06); color: var(--nav-active); cursor: pointer; font-size: 11px; font-weight: 600; letter-spacing: .35px; text-transform: uppercase; white-space: nowrap; }
   .light { width: 8px; height: 8px; border-radius: 50%; background: var(--status-ok); }
   .light.down { background: var(--status-fault); }
   /* A phone-width window: the buttons, the light and the time. The logo, the word and the date give way. */

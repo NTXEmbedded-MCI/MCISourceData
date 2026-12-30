@@ -20,7 +20,31 @@ export interface Instrument {
   value: number | boolean
   unit?: string
   quality: Quality
+  /** Which of its container's named references it fills (Revision 4.1): 'out1', 'out2', 'aout', 'fb', 'fb2', 'afb' on a Device; 'pv', 'onoff', 'enable', 'booster', 'flow', 'fill' on a Group; 'flow', 'bypass' on a Class */
+  slot?: string
+  /** 4–20 mA, 0–10 V or Discrete */
+  signal?: string
+  /** Where it is wired: "AI-3", "DI-7", "DO-12", or "Network" for a value that arrives over a link. Left out: not assigned yet. */
+  terminal?: string
+  /** A reading's range: what the lowest and highest signal mean, in its unit */
+  low?: number
+  high?: number
+  /** When it was last proved to work, and by whom */
+  tested?: string
 }
+/** The terminals on the I/O board, by kind of signal. A value that comes over a link is "Network", which any number of signals may use. */
+export const NETWORK = 'Network'
+export const TERMINALS: Record<InstrumentKind, string[]> = {
+  reading: Array.from({ length: 8 }, (_, i) => `AI-${i + 1}`), contact: Array.from({ length: 16 }, (_, i) => `DI-${i + 1}`), command: Array.from({ length: 8 }, (_, i) => `DO-${i + 1}`) }
+/** The I/O Control Board's points (Revision 4.1, I/O Complement): 16 digital inputs, 8 digital outputs, 8 analog inputs (1 to 4 voltage, 5 to 8 current), 2 analog outputs */
+export const BOARD = { DI: 16, DO: 8, AI: 8, AO: 2, PC: 0 } as const
+/** Revision 4.1's I/O types: digital in, digital out, analog in, analog out, pulse counter */
+export type IoKind = keyof typeof BOARD
+/** Anything the controller talks to, declared once (Revision 4.1, Endpoints). The I/O Control Board is one; so is a drive on MODBUS.
+    Its ports are how many points of each kind it offers; an Instrument is one of those points. */
+export interface Endpoint { id: string; name: string; protocol: string; address: string; make: string; model: string; version: string; ports: Record<IoKind, number> }
+/** The usual top of the range for a unit, to start from */
+export const RANGE_HIGH: Record<string, number> = { psi: 200, gpm: 2000, ft: 20, '%': 100, '°F': 300 }
 
 export type DeviceType = 'pump' | 'valve' | 'filter'
 export type DeviceState = 'running' | 'stopped' | 'faulted' | 'resting' | 'off'
@@ -36,6 +60,8 @@ export interface Protection {
 }
 
 export interface Device {
+  /** A valve that is driven to a position (an analog output), not opened and closed */
+  modulating?: boolean
   id: string
   name: string
   type: DeviceType
@@ -71,6 +97,8 @@ export interface Device {
   runUntil?: number
   protections: Protection[]
   instruments: string[]
+  /** The pump's size, and the rise in the Group's reading it is expected to give when it starts. Left out: not entered yet. */
+  rating?: { hp?: number; gpm?: number; rise?: number }
 }
 
 /** pump: called on, in order, to meet the Group's goal. filter and fertigation: add-ons that work on the
@@ -86,6 +114,11 @@ export interface DeviceClass {
   startType: string             // "Shared VFD", "Dedicated VFD", "On/Off", "Timed flush"
   sequencing: string            // "Least runtime", "Fixed order"
   maxOn: number
+  /** How this Class joins the one before it in the Group's order when it starts: 'replace' shuts the previous
+      Class down first (a hand-off); 'add' leaves it running. The first Class has none before it. Pump Classes only. */
+  entry?: 'add' | 'replace'
+  /** Seconds between one pump stopping and the next, so a shutdown does not slam the pipe. Pump Classes only. */
+  stopDelaySeconds?: number
   devices: Device[]
   instruments: string[]
   /** A device in this class is waiting to report it has reached its speed */
@@ -168,6 +201,10 @@ export interface Lockout {
 }
 
 export interface Group {
+  /** What it does has not been chosen yet (a Group made as a name only). Until it is, the Group is incomplete. */
+  goalPending?: boolean
+  /** Chosen in Step 1 of the setup, before anything is connected: whether it will hold a reading or run on a signal. Connect then asks for exactly that. */
+  goalWant?: 'measured' | 'onoff'
   id: string
   name: string
   blurb: string
@@ -189,6 +226,10 @@ export interface Group {
   flow?: { value: number; unit: string }
   classes: DeviceClass[]
   lockouts: Lockout[]
+  /** PID tuning: how hard the Group pushes toward its goal. Measured goals only. */
+  pid?: { kp: number; ki: number; kd: number; maxStep: number }
+  /** Flow through this Group: a total that can be reset (and when, by whom), a total that never can, and the hours it has run */
+  flowTotals?: { resettable: number; since: string; by: string; total: number; hours: number }
   /** Pumps a lockout stopped, so they start again when it releases */
   heldPumps?: string[]
   /** A re-prime Group: someone signed in may run its pump once from the screen */
@@ -256,17 +297,14 @@ export interface Safety {
   stateBefore?: Safety['state']
 }
 
-/** Logic Blocks: site-specific rules built on the screen, with no code. This is digital logic: a block is a
-    single IF with a single output ("IF A is on THEN turn X on"). There is no ELSE. Blocks that share an
-    output stack: they are checked in the order listed and the first one that is true decides the output,
-    which is how "else if" is built. When none is true the output is off. */
+/* Logic Blocks: digital logic. One block is one IF (up to six inputs, ALL or ANY of them) with one output,
+   on while the IF is true. Blocks chain: one block's result can be another block's input. There is no fixed
+   number of blocks. */
 export const LOGIC_IS = ['is on', 'is off', 'is above', 'is below'] as const
-/** The controller's memory allows this many blocks, and inputs in a block */
-export const LOGIC_MAX = 4
+/** Inputs in one block */
 export const INPUT_MAX = 6
-export type LogicAction = 'Turn on' | 'Turn off'
 export interface LogicInput {
-  /** Instrument id, or '' when not chosen yet */
+  /** Instrument id, "block:<id>" to read another block's result (chaining), or '' when not chosen yet */
   input: string
   is: (typeof LOGIC_IS)[number]
   value: number
@@ -281,9 +319,9 @@ export interface LogicBlock {
   /** ALL: every input must be true. ANY: one is enough. Never mixed. */
   rule: 'ALL' | 'ANY'
   inputs: LogicInput[]
-  /** The command signal it drives, or '' when its result is only read by a safety or a lockout */
+  /** The command signal it drives: on while the block is true, off otherwise. '' when its result is only read
+      by another block, a safety or a lockout. */
   output: string
-  action: LogicAction
   /** How long the inputs must stay true before the block counts as true */
   onDelay: number
   ifUnavailable: 'Turn output off' | 'Hold last output'
@@ -306,6 +344,8 @@ export interface Station {
   connected: boolean
   maintenanceDue: boolean
   instruments: Record<string, Instrument>
+  /** Left out on a station made before endpoints were declared: it has the I/O Control Board only */
+  endpoints?: Endpoint[]
   groups: Group[]
   alarms: Alarm[]
   safeties: Safety[]

@@ -13,16 +13,17 @@
    A value with none of these is typed on the keyboard and kept by the screen (edits store).
    Values are sample values until the controller is connected. */
 import { station } from './station.svelte'
-import { fmt, goalSentence, instrumentValue, usedBy } from './logic'
-import { checkForUpdate, installUpdate, resetFlowYear, restartScreen } from './actions'
+import { fmt, goalSentence, instrumentValue, sequenceWords, usedBy } from './logic'
+import { checkForUpdate, installUpdate, restartScreen, testCloud } from './actions'
 import { backUp, changesSince, restore } from './config'
+import { cameFrom, factoryReset, structureBlocked, tourPage, WIZARD, portsSay, stationEndpoints } from '../wizard'
 import { clock } from '../stores/clock.svelte'
 import { system, WIFI_FOUND } from '../stores/system.svelte'
 import { DATE_FORMATS, display, showDate, showTime, TIME_FORMATS, TIME_ZONES } from '../stores/display.svelte'
 
 export interface Meta {
   live?: boolean
-  set?: (value: string) => void
+  set?: (value: string) => unknown
   options?: string[]
   number?: { value: number; unit: string; min: number; max: number }
   /** A password: typed from empty, shown as dots, and never written to Event History */
@@ -65,11 +66,15 @@ function updateButton(): NonNullable<Meta['button']> {
   const u = system.update
   if (u.state === 'available') return { id: 'updateNow', label: 'Update Now', needs: 'Factory',
     confirm: { title: `Update to version ${u.version}?`, text: 'The screen restarts on the new version and you are signed out. The pumps keep running. Back up the configuration first if it has changed.', yes: 'Update' }, run: () => installUpdate() }
-  return { id: 'checkUpdate', label: u.state === 'checking' ? 'Checking…' : 'Check for Update', needs: 'Operator', disabled: u.state === 'checking', run: () => checkForUpdate() }
+  return { id: 'checkUpdate', label: u.state === 'checking' ? 'Checking…' : 'Check for Update', needs: 'Factory', disabled: u.state === 'checking', run: () => checkForUpdate() }
 }
-/** The two flow counters: one that can be reset and one that never can */
-export const flowCounters = (): Pick<Section, 'columns' | 'table'> => ({ columns: ['Counter', 'Value', 'Last reset', 'By'],
-  table: [['Station Flow, this year', `${fmt(system.flowYear.gallons)} gal`, system.flowYear.reset, system.flowYear.by], ['Station Flow, life to date', '212,940,000 gal', 'Never', '—']] })
+/** Each Group's flow: a total that can be reset and a lifetime total that never can, with the hours behind it */
+export const flowCounters = (): Pick<Section, 'columns' | 'table'> => ({ columns: ['Group', 'Resettable total', 'Since', 'By', 'Lifetime total', 'Hours'],
+  table: station.groups.filter((g) => g.flowTotals).map((g) => { const f = g.flowTotals!
+    return [g.name, `${fmt(f.resettable)} gal`, f.since, f.by, `${fmt(f.total)} gal`, `${fmt(f.hours)} h`] }) })
+/** What the panel is talking to, for the pop-up behind the connection light in the top bar */
+export const cloudSays = () => (!system.cloud.broker ? 'Not set up' : system.cloud.tested ? `Reached · last tested ${system.cloud.tested}` : 'Not tested yet')
+export const links = () => [['Cloud', !system.cloud.broker ? 'Not set up' : system.cloud.tested ? 'Up' : 'Not tested', system.cloud.broker && system.cloud.tested ? '2 s ago' : ''], ['Mail', 'Up', 'Today 6:00 AM'], ['Irrigation controller', 'Up', '4 s ago'], ['Waiting to send', 'Nothing', '']]
 /** "6 days ago", "2 h ago", "Just now" */
 export function since(from: number, now: number): string {
   const m = Math.floor((now - from) / 60_000)
@@ -77,17 +82,25 @@ export function since(from: number, now: number): string {
 }
 
 const KIND = { reading: 'Reading in', contact: 'Contact in', command: 'Command out' }
+/** Shown where nothing has been entered yet */
+export const BLANK = 'Not set'
+const unitRow = (label: string, key: keyof typeof system.unit): Row => [label, system.unit[key] || BLANK, { set: (v) => (system.unit[key] = v === BLANK ? '' : v) }]
 const live: Meta = { live: true }
 const YESNO = ['Yes', 'No']
 const devicesOf = () => station.groups.flatMap((g) => g.classes.flatMap((c) => c.devices))
 
 const pages: Record<string, () => Omit<SettingsPage, 'slug'>> = {  // (network and the utilities follow the reading pages)
-  'io-mapping': () => ({ role: 'Factory', sections: [{
-    title: 'Signals', note: 'Every signal is defined once here and picked by name everywhere else.',
-    columns: ['ID', 'Name', 'Kind', 'Live value', 'Used by'], editable: ['Name'],
-    table: Object.values(station.instruments).map((i) => [i.id, i.name, KIND[i.kind], instrumentValue(i), usedBy(station, i.id).join(', ') || 'Not used']),
+  'io-mapping': () => ({ role: 'Factory', sections: [
+    {
+    title: 'Signals', note: (() => { const n = Object.values(station.instruments).filter((i) => !i.terminal).length
+      return `Every signal is defined once and picked by name everywhere else. Its wiring is set where it is used: Edit on its group, class or device page.${n ? ` ${n} not assigned yet.` : ''}` })(),
+    columns: ['ID', 'Name', 'Kind', 'Wired to', 'Live value', 'Used by'], editable: ['Name'],
+    table: Object.values(station.instruments).map((i) => [i.id, i.name, KIND[i.kind], i.terminal ?? 'Not assigned', instrumentValue(i), usedBy(station, i.id).join(', ') || 'Not used']),
     setCell: (row, _c, v) => (Object.values(station.instruments)[row].name = v),
-  }] }),
+  },
+    // What the controller talks to. Each signal above is one port of one of these.
+    ...(stationEndpoints().length ? [{ title: 'Endpoints', rows: stationEndpoints().map((e): Row => [e.name, `${e.protocol} · ${e.address || 'No access location'} · ${portsSay(e as never)}`, live]) }] : []),
+  ] }),
 
   // A summary only: each add-on is changed on its own group's page (Edit, as Factory)
   email: () => ({ role: 'Factory', sections: [
@@ -103,7 +116,10 @@ const pages: Record<string, () => Omit<SettingsPage, 'slug'>> = {  // (network a
   ] }),
 
   about: () => ({ role: 'Factory', sections: [
-    { title: 'Site', rows: [['Site', station.site, { set: (v) => (station.site = v) }], ['Station', station.name, { set: (v) => (station.name = v) }], ['Purpose', 'Apartment landscape irrigation']] },
+    { title: 'Site', rows: [['Station', station.name, { set: (v) => (station.name = v) }], ['Site', station.site || BLANK, { set: (v) => (station.site = v) }], unitRow('Customer', 'customer'), unitRow('Purpose', 'purpose')] },
+    { title: 'Unit', note: 'These numbers belong to this one panel. They are not copied when another station is started from its file.',
+      rows: [unitRow('Sales order no.', 'salesOrder'), unitRow('Serial no.', 'serial'), unitRow('Station product no.', 'stationNo'), unitRow('Control panel product no.', 'panelNo')] },
+    ...(system.installer.name ? [{ title: 'Set Up By', rows: [['Name', system.installer.name, live], ['Company', system.installer.company, live], ['Date', system.installer.date, live]] as Row[] }] : []),
     { title: 'Time', note: 'How the time is shown in the top bar, on the screensaver and in Event History.', rows: [
       ['Time zone', display.timeZone, { options: Object.keys(TIME_ZONES), set: (v) => (display.timeZone = v) }],
       ['Date format', display.dateFormat, { options: [...DATE_FORMATS], set: (v) => (display.dateFormat = v as typeof display.dateFormat) }],
@@ -116,13 +132,8 @@ const pages: Record<string, () => Omit<SettingsPage, 'slug'>> = {  // (network a
       ['Update', UPDATE_SAYS[system.update.state](), live],
       ['Controller', '—', live], ['Match', 'Not connected to a controller (sample data)', live]] },
     { title: 'Sequence', note: 'Written from the configuration.',
-      rows: station.groups.map((g) => [g.name, `${goalSentence(g)}. ${g.classes.filter((c) => c.kind === 'pump').map((c) => c.name).join(' hands over to ')}.`, live] as Row) },
-    { title: 'Access', columns: ['Role', 'Can'], table: [['Signed out', 'See the station and change Display options; change nothing else'], ['Operator', 'Everything needed on site: acknowledge alarms, change a group\'s mode or setpoint, mark a service as done'], ['Factory', 'Everything, including manual control, Line Fill, forcing a signal, bypassing a safety, and changing set-up values with Edit on a group, class or device page']] },
-  ] }),
-
-  cloud: () => ({ role: 'Everyone', sections: [
-    { title: 'Links', columns: ['Link', 'State', 'Last exchange'], table: [['Cloud', 'Up', '2 s ago'], ['Mail', 'Up', 'Today 6:00 AM'], ['Irrigation controller', 'Up', '4 s ago']] },
-    { title: 'Buffer', rows: [['Waiting to send', 'Nothing']] },
+      rows: station.groups.map((g) => [g.name, `${goalSentence(g)}. ${g.classes.filter((c) => c.kind === 'pump').length ? sequenceWords(g) : ''}.`, live] as Row) },
+    { title: 'Access', columns: ['Role', 'Can'], table: [['Signed out', 'See the station and change Display options; change nothing else'], ['Operator', 'Everything needed on site: acknowledge alarms, change a group\'s mode or setpoint, start and end Line Fill, bypass a safety, mark a service as done'], ['Factory', 'Everything, including manual control, forcing a signal, opening a safety, and changing set-up values with Edit on a group, class or device page']] },
   ] }),
 
   documents: () => ({ role: 'Everyone', sections: [
@@ -131,6 +142,7 @@ const pages: Record<string, () => Omit<SettingsPage, 'slug'>> = {  // (network a
 
   network: () => {
     const n = system.network, wifi = n.connection === 'Wi-Fi'
+    const c = system.cloud
     return { role: 'Factory', sections: [
       { title: 'Network', rows: [
         ['Connection', n.connection, { options: ['Ethernet', 'Wi-Fi', 'Cell modem only'], set: (v) => (n.connection = v) }],
@@ -146,13 +158,16 @@ const pages: Record<string, () => Omit<SettingsPage, 'slug'>> = {  // (network a
         ['Status', !n.ssid ? 'Choose a network' : !n.password ? 'Enter the password to join' : n.password.length < 8 ? 'Not joined: a Wi-Fi password has at least 8 characters' : `Joined ${n.ssid}`, live],
         ['Signal', n.ssid && n.password.length >= 8 ? 'Good' : '—', live],
       ] as Row[] }] : []),
-    ] }
+      { title: 'Cloud', note: 'Where this panel publishes what the station is doing. The station runs its pumps without it.', rows: [
+        ['Broker address', c.broker || BLANK, { set: (v: string) => { c.broker = v === BLANK ? '' : v; c.tested = '' } }],
+        ['Port', String(c.port), { number: { value: c.port, unit: '', min: 1, max: 65535 }, set: (v: string) => { c.port = Math.round(Number(v)); c.tested = '' } }],
+        ['Security', c.tls ? 'TLS' : 'None', { options: ['TLS', 'None'], set: (v: string) => { c.tls = v === 'TLS'; c.tested = '' } }],
+        ['Cloud link', cloudSays(), live],
+      ] as Row[] },
+    ], actions: [{ id: 'testCloud', label: 'Test Connection', needs: 'Factory', why: c.broker ? null : 'Enter the broker address first.', run: () => testCloud() }] }
   },
-  data: () => ({ role: 'Factory', sections: [{ title: 'Retention', rows: [['Flow totals', '3 years', { options: ['1 year', '3 years', '5 years'] }], ['Events, alarms and trends', '3 months', { options: ['1 month', '3 months', '6 months', '1 year'] }]] }] }),
+  data: () => ({ role: 'Factory', sections: [{ title: 'Retention', rows: [['Flow totals', '3 years', { options: ['1 year', '3 years', '5 years'] }], ['Events and alarms', '3 months', { options: ['1 month', '3 months', '6 months', '1 year'] }]] }] }),
 
-  'flow-totals': () => ({ role: 'Factory', sections: [{ title: 'Counters', note: 'These numbers are billed against. The life-to-date counter can never be reset.', ...flowCounters() }],
-    actions: [{ id: 'resetFlow', label: 'Reset This Year\'s Total', needs: 'Factory', danger: true, why: system.flowYear.gallons === 0 ? 'It is already at 0.' : null,
-      confirm: { title: 'Reset this year\'s flow total?', text: `It goes from ${fmt(system.flowYear.gallons)} gal to 0 and cannot be brought back. The reset is recorded with your name.`, yes: 'Reset to 0' }, run: () => resetFlowYear() }] }),
   reboot: () => ({ role: 'Operator', sections: [{ title: 'Restart', note: 'Only the screen restarts. The pumps keep running and the station keeps controlling them.', rows: [['Running since', since(system.startedAt, clock.now), live]] }],
     actions: [{ id: 'restartScreen', label: 'Restart Screen', needs: 'Operator', why: null,
       confirm: { title: 'Restart the screen?', text: 'The screen goes blank for a few seconds and you are signed out. The pumps keep running.', yes: 'Restart' }, run: () => restartScreen() }] }),
@@ -160,7 +175,7 @@ const pages: Record<string, () => Omit<SettingsPage, 'slug'>> = {  // (network a
     const b = system.backup, n = changesSince()
     return { role: 'Factory', sections: [
       { title: 'Configuration', note: 'A backup holds how the station is set up: names, goals, lockouts, logic blocks and settings. It does not hold readings, running hours or history.',
-        rows: [['Came from', 'Template: 3 mains, jockey and PM pump', live], ['Last backup', b ? `${b.when} · ${b.by}` : 'None', live], ['Changes since the backup', n ? `${n}` : 'None', live],
+        rows: [['Came from', cameFrom(), live], ['Last backup', b ? `${b.when} · ${b.by}` : 'None', live], ['Changes since the backup', n ? `${n}` : 'None', live],
           ...(system.note ? [['Last result', system.note, live] as Row] : [])] },
     ], actions: [
       { id: 'backUp', label: 'Back Up Now', needs: 'Factory', why: null, run: () => backUp() },
@@ -168,11 +183,13 @@ const pages: Record<string, () => Omit<SettingsPage, 'slug'>> = {  // (network a
         confirm: { title: 'Restore the last backup?', text: `The ${n} ${n === 1 ? 'change' : 'changes'} made since ${b?.when} will be undone. The pumps keep doing what they are doing.`, yes: 'Restore' }, run: () => restore() },
       { id: 'exportFile', label: 'Export to USB', needs: 'Factory', why: null, kind: 'export' },
       { id: 'importFile', label: 'Import from USB', needs: 'Factory', why: null, kind: 'import' },
+      ...(WIZARD ? [{ id: 'factoryReset', label: 'Factory Reset', needs: 'Factory', danger: true, why: structureBlocked() ? 'Every group must be Off first.' : null,
+        confirm: { title: 'Reset this panel to new?', text: 'Every group, class, device, signal, lockout, safety and logic block is removed, history is cleared and both passcodes go back to 0000. Export the configuration first if it should be kept. This cannot be undone.', yes: 'Factory Reset' }, run: () => { factoryReset() } } as PageAction] : []),
     ] }
   },
 }
 
 export function settingsPage(slug: string): SettingsPage | null {
-  const page = pages[slug]?.()
+  const page = slug === 'setup-tour' ? tourPage() : pages[slug]?.()
   return page ? { slug, ...page } : null
 }

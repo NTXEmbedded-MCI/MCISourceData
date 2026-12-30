@@ -16,3 +16,7 @@ class Forces {
   get count() { return Object.keys(this.list).length }
 }
 export const forces = new Forces()
+
+/** The signal whose set-up pop-up is open ('' when none) */
+class Open { signal = $state('') }
+export const open = new Open()

@@ -8,6 +8,7 @@
 
   let { nodes, stat }: { nodes: MenuNode[]; stat?: (n: MenuNode) => string | undefined } = $props()
   const can = (r: Parameters<typeof session.can>[0]) => session.can(r)
+  const pages = (n: number) => `${n} ${n === 1 ? 'page' : 'pages'} inside`
   const shown = $derived(nodes.filter((n) => canSee(n, can)))
 </script>
 
@@ -17,7 +18,7 @@
       <span class="head"><span class="icon"><Icon name={n.icon ?? 'circle'} size={19} /></span><strong>{n.label}</strong></span>
       <span class="muted">{stat?.(n) ?? n.blurb ?? ''}</span>
       <span class="foot">
-        <span class="label">{n.children ? `${n.children.filter((c) => canSee(c, can)).length} pages inside` : ''}</span>
+        <span class="label">{n.children ? pages(n.children.filter((c) => canSee(c, can)).length) : ''}</span>
         <span class="open">{#if n.soon}Coming next{:else}Open <Icon name="arrow-right" size={14} />{/if}</span>
       </span>
     </button>

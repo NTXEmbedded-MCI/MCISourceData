@@ -2,6 +2,7 @@
      Class is either the one working, one that has handed over, or one still waiting. With Edit (Factory),
      its set-up shows at the top with a pencil beside each value. -->
 <script lang="ts">
+  import CardRow from '../components/CardRow.svelte'
   import Badge from '../components/Badge.svelte'
   import Icon from '../components/Icon.svelte'
   import PumpIcon from '../components/PumpIcon.svelte'
@@ -18,6 +19,7 @@
   import { flushBlocked, flushNow, FLUSH_SECONDS, wizardNotice } from '../data/actions'
   import { prompt } from '../stores/prompt.svelte'
   import { session } from '../stores/session.svelte'
+  import { addDevice, askDelete, WIZARD } from '../wizard'
 
   let { group, cls }: { group: Group; cls: DeviceClass } = $props()
   const n = $derived(counts(cls))
@@ -53,7 +55,7 @@
 
   <section>
     <div class="label">Devices</div>
-    <div class="devices" id="deviceCards">
+    <CardRow id="deviceCards" name="device" word="Devices" total={cls.devices.length} extra={session.can('Factory') ? 1 : 0}>
       {#each cls.devices as d (d.id)}
         {@const s = deviceStatus(d)}
         <div class="card dev" use:tap={() => nav.go([...routeOf(group), cls.id, d.id])}>
@@ -75,8 +77,11 @@
           <button type="button" class="btn wide more">View Device Details <Icon name="arrow-right" size={16} /></button>
         </div>
       {/each}
-    </div>
+      <!-- For Factory, the place the next Device goes: a dashed card at the end of the row -->
+      {#if session.can('Factory')}<button type="button" class="addcard" id="addDevice" onclick={() => (WIZARD ? addDevice(group, cls) : prompt.confirm(wizardNotice('device')))}><Icon name="plus" size={22} /><strong>Add Device</strong><span class="muted">{!WIZARD ? 'Opens the setup wizard' : cls.devices.length ? `A copy of ${cls.devices[cls.devices.length - 1].name}` : 'The first in this class'}</span></button>{/if}
+    </CardRow>
   </section>
+  {#if !cls.devices.length}<p class="muted" id="noDevices">This class has no devices yet.</p>{/if}
 
   {#if !filter && cls.devices.length > 1}
     <section>
@@ -103,8 +108,8 @@
     </section>
   {/if}
 
-  <InstrumentList ids={cls.instruments} empty="This class uses no instruments of its own. Its devices do." />
-  {#if nav.editing}<div class="addbar"><button type="button" class="btn quiet" id="addDevice" onclick={() => prompt.confirm(wizardNotice('device'))}><Icon name="plus" size={16} /> Add Device</button><span class="muted">Opens the setup wizard.</span></div>{/if}
+  <InstrumentList ids={cls.instruments} owner={cls.name} empty="This class uses no instruments of its own. Its devices do." />
+  {#if nav.editing && WIZARD}<div class="addbar"><button type="button" class="btn danger end" id="deleteClass" onclick={() => askDelete(group, cls)}><Icon name="trash-2" size={16} /> Delete Class</button></div>{/if}
 </div>
 
 <style>
@@ -116,7 +121,9 @@
   .flags { margin-left: auto; display: flex; align-items: center; gap: 10px; }
   .flags .btn { min-height: 40px; }
   .setup { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 2px dashed var(--action); border-radius: var(--radius-card); }
-  .devices { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+  .addcard { min-height: 132px; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 8px; border: 2px dashed var(--action); border-radius: var(--radius-card); background: transparent; color: var(--action); cursor: pointer; }
+  .addcard strong { font-size: 16px; font-weight: 600; }
+  .addcard .muted { font-size: 12px; text-align: center; }
   .dev { display: flex; flex-direction: column; gap: 6px; padding: 14px; }
   .head { display: flex; align-items: center; gap: 10px; }
   .meta { display: flex; flex-direction: column; min-width: 0; }

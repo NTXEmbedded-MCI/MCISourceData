@@ -2,6 +2,7 @@
    The Groups sit under Home and are built from the station itself, so the menu always matches what is
    configured: Home › Group › Class › Device. Add a page by adding an item here and a screen for its route in App.svelte. */
 import { station } from './station.svelte'
+import { WIZARD } from '../wizard'
 import type { DeviceClass } from './types'
 import type { Role } from '../stores/session.svelte'
 import type { Route } from '../stores/nav.svelte'
@@ -32,18 +33,19 @@ const TYPE = { pump: 'Pump', filter: 'Filter', valve: 'Valve' }
 /** The Classes of a Group and their Devices, as menu items under `base` */
 const classNodes = (base: Route, classes: DeviceClass[]): MenuNode[] => classes.map((c) => ({
   get label() { return c.name }, icon: ICON[c.kind], kind: KIND[c.kind], get blurb() { return c.blurb }, route: [...base, c.id],
-  children: c.devices.map((d) => ({ get label() { return d.name }, icon: d.type === 'filter' ? 'filter' : 'fan', kind: 'Device', route: [...base, c.id, d.id], get blurb() { return `${TYPE[d.type]} · ${d.drive}` } })),
+  get children() { return c.devices.map((d) => ({ get label() { return d.name }, icon: d.type === 'filter' ? 'filter' : 'fan', kind: 'Device', route: [...base, c.id, d.id], get blurb() { return `${TYPE[d.type]} · ${d.drive}` } })) },
 }))
 
-const groups: MenuNode[] = station.groups.map((g) => ({
-  get label() { return g.name }, dot: g.color, kind: 'Group', get blurb() { return g.blurb }, route: ['home', g.id], children: classNodes(['home', g.id], g.classes),
+/** Built from the station each time it is asked for, so a Group, Class or Device added or deleted shows at once */
+const groups = (): MenuNode[] => station.groups.map((g) => ({
+  get label() { return g.name }, dot: g.color, kind: 'Group', get blurb() { return g.blurb }, route: ['home', g.id], get children() { return classNodes(['home', g.id], g.classes) },
 }))
 
 const S: Route = ['settings'], SYS: Route = ['settings', 'system'], UTIL: Route = ['settings', 'utilities']
 
 export const MENU: MenuNode[] = [
   // The Groups live under Home: Home shows a card for each, and they drill down from there
-  { label: 'Home', icon: 'house', route: ['home'], children: groups },
+  { label: 'Home', icon: 'house', route: ['home'], get children() { return groups() } },
   { label: 'Alarms', icon: 'bell', route: ['alarms'], blurb: 'What is wrong, and what protects the station.', children: [
     page(['alarms'], 'current', 'Current Alarms', 'bell-ring', 'What is wrong right now, most important first.'),
     page(['alarms'], 'safeties', 'Station Safeties', 'shield-check', 'Every protection, what it watches and how close it is to tripping.'),
@@ -59,20 +61,19 @@ export const MENU: MenuNode[] = [
   { label: 'Settings', icon: 'settings', route: S, blurb: 'How the station is set up.', children: [
     page(S, 'display', 'Display', 'monitor', 'Screensaver, logo, brightness, units and language. Open to everyone.'),
     page(S, 'io-mapping', 'I/O Mapping', 'cpu', 'Every signal the station reads or writes, defined once.'),
-    page(S, 'logic', 'Logic Blocks', 'git-branch', 'Site rules built on the screen. One IF per block; blocks stack.'),
+    page(S, 'logic', 'Logic Blocks', 'git-branch', 'Site rules built on the screen. One IF per block; blocks chain.'),
     page(S, 'email', 'Email Setup', 'mail', 'Who is told when something happens.'),
     page(S, 'controller', 'Irrigation Controller', 'radio-tower', 'The link to the system that asks for water.'),
     { label: 'System', icon: 'server', route: SYS, blurb: 'About this panel.', children: [
       page(SYS, 'about', 'About', 'info', 'What this panel is, who built it and who to call.'),
-      page(SYS, 'cloud', 'Cloud Connection Status', 'cloud', 'Whether the panel is talking to everything it depends on.'),
       page(SYS, 'documents', 'Documents', 'file-text', 'Manuals in, reports out.'),
       page(SYS, 'network', 'Network', 'network', 'How the panel is connected.'),
       page(SYS, 'data', 'Data Retention', 'database', 'How long records are kept.'),
     ] },
     { label: 'Utilities', icon: 'wrench', route: UTIL, blurb: 'Deliberate, out-of-the-ordinary actions.', children: [
-      page(UTIL, 'flow-totals', 'Reset Flow Totals', 'rotate-ccw', 'Zeroes the flow counters. These numbers are billed against.'),
       page(UTIL, 'reboot', 'Restart Screen', 'refresh-cw', 'Restarts the screen. The pumps keep running.'),
       page(UTIL, 'setup-files', 'Setup Files', 'file-cog', 'Back up, restore, export and import the configuration.'),
+      ...(WIZARD ? [page(UTIL, 'setup-tour', 'Walk-Through', 'list-checks', 'A tour of the menu. For Factory, also where setup stands and Start Up.')] : []),
     ] },
   ] },
 ]
@@ -87,15 +88,15 @@ const SEE: Record<string, Role> = {
   'settings/system/documents': 'Operator',
   'settings/system/network': 'Factory', 'settings/system/data': 'Factory',
   'settings/utilities/reboot': 'Operator',
-  'settings/utilities/flow-totals': 'Factory', 'settings/utilities/setup-files': 'Factory',
+  'settings/utilities/setup-files': 'Factory', 'settings/utilities/setup-tour': 'Operator',
 }
-const mark = (nodes: MenuNode[]) => nodes.forEach((n) => { n.see = SEE[n.route.join('/')]; if (n.children) mark(n.children) })
+const mark = (nodes: MenuNode[]) => nodes.forEach((n) => { n.see = SEE[n.route.join('/')]; if (n.children && n.route[0] !== 'home') mark(n.children) })
 mark(MENU)
 
 /** May this person see a menu item? `can` answers for a role (session.can). */
 export function canSee(n: MenuNode, can: (needs: Role) => boolean): boolean {
   if (n.see && !can(n.see)) return false
-  return !n.children || n.children.some((c) => canSee(c, can))
+  return !n.children?.length || n.children.some((c) => canSee(c, can))                  // Home with no Groups yet is still a page
 }
 /** True when the page at `route`, and every section above it, may be seen */
 export function routeAllowed(route: Route, can: (needs: Role) => boolean): boolean {

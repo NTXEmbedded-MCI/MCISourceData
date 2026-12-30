@@ -13,6 +13,9 @@
   import DisplayScreen from './lib/screens/DisplayScreen.svelte'
   import IoScreen from './lib/screens/IoScreen.svelte'
   import Prompt from './lib/components/Prompt.svelte'
+  import InstrumentSetup from './lib/components/InstrumentSetup.svelte'
+  import { open } from './lib/stores/edits.svelte'
+  import { BuildPanel, Guide, setupPending, StartUp } from './lib/wizard'
   import EventsScreen from './lib/screens/EventsScreen.svelte'
   import TrendsScreen from './lib/screens/TrendsScreen.svelte'
   import AnalyticsScreen from './lib/screens/AnalyticsScreen.svelte'
@@ -57,7 +60,8 @@
     expire(clock.now)
     watchLockouts(clock.now)
     watchCapacity(clock.now)
-    if (!display.saver && isIdle(lastTouch, clock.now, display.screensaverMin)) { session.expire(display.screensaverMin); prompt.close(); nav.go(['home']); display.saver = true }   // it always wakes on Home, signed out
+    if (setupPending()) lastTouch = clock.now                              // no screensaver during setup: the panel says setup is not finished instead
+    else if (!display.saver && isIdle(lastTouch, clock.now, display.screensaverMin)) { session.expire(display.screensaverMin); prompt.close(); open.signal = ''; nav.go(['home']); display.saver = true }   // it always wakes on Home, signed out
   })
   // A phone-width window: the menu becomes icons when the window gets that narrow, and opens again when it widens
   let width = $state(1024)
@@ -88,6 +92,7 @@
     <main class="content">
       {#if announce.banner}<AlarmBanner />{/if}
       <PageHeader />
+      {#key nav.fresh}
       {#if nav.is(['home'])}<HomeScreen />
       {:else if device && cls && group}<DeviceScreen {group} {cls} {device} />
       {:else if cls && group}<ClassScreen {group} {cls} />
@@ -107,9 +112,15 @@
       {:else if node?.children}<div class="screen"><Landing nodes={node.children} stat={r[0] === 'alarms' ? alarmStat : undefined} /></div>
       {:else}<div class="screen"><p class="muted">This page is coming next.</p></div>
       {/if}
+      {/key}
+      <!-- The setup guide sits under the page it is pointing at, so it never covers a field -->
+      {#if Guide}<Guide />{/if}
     </main>
   </div>
   {#if session.asking}<SignIn />{/if}
+  {#if BuildPanel}<BuildPanel />{/if}
+  {#if StartUp}<StartUp />{/if}
+  {#if open.signal}<InstrumentSetup />{/if}
   <!-- Rebuilt for each pop-up, so one that opens straight after another starts with its own value -->
   {#if prompt.current}{#key prompt.current}<Prompt />{/key}{/if}
   {#if announce.urgent.length}<AlarmModal />{/if}

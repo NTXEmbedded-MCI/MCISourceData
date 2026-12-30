@@ -1,6 +1,7 @@
 <!-- One Device: its state as a sentence, why it is or isn't running, its runtime, its own protections and
      the instruments wired to it. -->
 <script lang="ts">
+  import { askDelete, WIZARD } from '../wizard'
   import Badge from '../components/Badge.svelte'
   import Icon from '../components/Icon.svelte'
   import InstrumentList from '../components/InstrumentList.svelte'
@@ -89,7 +90,8 @@
     </section>
   {/if}
 
-  <InstrumentList ids={device.instruments} />
+  <InstrumentList ids={device.instruments} keep={device.instruments.slice(0, 2)} owner={device.name} />
+  {#if nav.editing && WIZARD}<div class="addbar"><button type="button" class="btn danger end" id="deleteDevice" onclick={() => askDelete(group, cls, device)}><Icon name="trash-2" size={16} /> Delete Device</button></div>{/if}
 </div>
 
 <style>

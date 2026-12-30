@@ -6,33 +6,37 @@
   import Icon from './Icon.svelte'
   import PumpIcon from './PumpIcon.svelte'
   import type { DeviceClass, Group } from '../data/types'
-  import { classStatus, counts, deviceLoad, deviceStatus, motionOf, nextUp } from '../data/logic'
+  import { classStatus, counts, deviceLoad, deviceStatus, entryWords, motionOf, nextUp } from '../data/logic'
   import { routeOf } from '../data/station.svelte'
   import { nav } from '../stores/nav.svelte'
 
-  let { group, cls, n = 0, open, ontoggle, details = false }:
-    { group: Group; cls: DeviceClass; n?: number; open: boolean; ontoggle: () => void; details?: boolean } = $props()
+  /** `card`: stood in a column as a card, which opens the Class page when tapped (a pump Class on its Group's page).
+      `mark`: during the forced setup, whether it is finished, being done, or still to come. */
+  let { group, cls, n = 0, open, ontoggle, details = false, card = false, mark = null }:
+    { group: Group; cls: DeviceClass; n?: number; open: boolean; ontoggle: () => void; details?: boolean; card?: boolean; mark?: 'done' | 'now' | 'later' | null } = $props()
   const st = $derived(classStatus(group, cls))
   const cnt = $derived(counts(cls))
   const filter = $derived(cls.kind === 'filter')
+  const entry = $derived(entryWords(group, cls))
   const upNext = $derived(group.goal && cls.kind === 'pump' ? nextUp(group) : null)
 </script>
 
-<div class="card cls {st.tone}" data-class={cls.id}>
-  <button type="button" class="row" aria-expanded={open} onclick={ontoggle}>
+<div class="card cls {st.tone}" class:tile={card} class:later={mark === 'later'} class:now={mark === 'now'} data-class={cls.id} data-setup={mark} style:border-top-color={card ? group.color : undefined}>
+  <button type="button" class="row" aria-expanded={card ? undefined : open} onclick={() => (card ? nav.go([...routeOf(group), cls.id]) : ontoggle())}>
     {#if n}<span class="n">{n}</span>{/if}
     <PumpIcon motion={motionOf(cls, st.tone)} {filter} size={36} />
     <span class="name">
       <strong>{cls.name}</strong>
-      <span class="muted">{filter ? `${cls.devices.length} filters · ${cnt.running ? 'flushing' : 'none flushing'}` : `${cnt.running} of ${cnt.total} running · ${cls.startType}`}</span>
+      <span class="muted">{filter ? `${cls.devices.length} filters · ${cnt.running ? 'flushing' : 'none flushing'}` : cnt.total ? `${cnt.running} of ${cnt.total} running · ${cls.startType}` : `No devices yet · ${cls.startType}`}</span>
+      {#if entry}<span class="muted entry">{entry}</span>{/if}
     </span>
     <span class="segs">
       {#each cls.devices as d (d.id)}
         <span class="seg" class:fault={d.state === 'faulted'}><i class:full={deviceLoad(d) >= 100} style:width="{deviceLoad(d)}%"></i></span>
       {/each}
     </span>
-    <span class="status"><Badge word={st.word} tone={st.tone} /></span>
-    <Icon name={open ? 'chevron-down' : 'chevron-right'} size={18} />
+    <span class="status">{#if mark === 'done'}<Badge word="Complete" tone="ok" />{:else}<Badge word={st.word} tone={st.tone} />{/if}</span>
+    {#if !card}<Icon name={open ? 'chevron-down' : 'chevron-right'} size={18} />{/if}
   </button>
   {#if details && cls.details}
     <div class="facts">
@@ -76,7 +80,7 @@
   .row { min-height: 62px; padding: 8px 12px 8px 10px; }
   .row > :global(svg) { color: var(--action); }
   .n { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--text-primary); color: #fff; font-weight: 700; font-size: 12px; }
-  .name { width: 178px; flex: none; display: flex; flex-direction: column; min-width: 0; }
+  .name { width: 230px; flex: none; display: flex; flex-direction: column; min-width: 0; }
   .name strong { font-size: 14px; font-weight: 600; }
   .name .muted { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .segs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; font-size: 12px; }
@@ -85,6 +89,21 @@
   .seg i.full { background: var(--status-ok); }
   .seg.fault { background: var(--badge-fault-bg); box-shadow: inset 0 0 0 1px var(--status-fault); }
   .status { width: 108px; flex: none; display: flex; justify-content: flex-end; }
+
+  /* As a card in a column: the same parts, stacked, with its Group's colour along the top, as the Group's own card has. Its status is the badge. */
+  .cls.tile { border-left: 0; border-top: 4px solid var(--status-standby); display: flex; flex-direction: column; }
+  .cls.tile.ok { border-top-color: var(--status-ok); }
+  .cls.tile.ramp { border-top-color: var(--status-ramp); }
+  .cls.tile.warn { border-top-color: var(--status-warn); }
+  .cls.tile.fault { border-top-color: var(--status-fault); }
+  .tile .row { display: grid; grid-template-columns: auto auto 1fr; align-items: center; align-content: start; gap: 8px 10px; flex: 1; padding: 12px; }
+  .tile .name { width: auto; grid-column: 1 / -1; }
+  .tile .name strong { font-size: 17px; }
+  .tile .name .muted { font-size: 13px; white-space: normal; }
+  .tile .segs { grid-column: 1 / -1; min-height: 12px; }
+  .tile .status { width: auto; grid-column: 1 / -1; justify-content: flex-start; }
+  .cls.later { opacity: .45; }
+  .cls.now { outline: 3px solid var(--action); outline-offset: -1px; }
 
   /* An add-on's own figures */
   .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 16px; padding: 10px 14px 12px; border-top: 1px solid var(--divider); }

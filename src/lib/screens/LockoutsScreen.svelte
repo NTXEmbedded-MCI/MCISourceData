@@ -1,7 +1,8 @@
 <!-- Lockouts: every lockout on the station in one list, those engaged first, and one lockout opened to
      change it. A lockout says when a Group may not run (or may only run limited) and releases by itself.
      Open to everyone to look at. Factory can add one to a Group, switch it on or off, open it to change
-     its source, condition, timing, action and weekly schedule, or delete it. -->
+     it, or delete it. An opened lockout reads top to bottom like its sentence: When (a time range or an
+     instrument, with its picker right under the choice), Timing, then Then (what it does). -->
 <script lang="ts">
   import Badge from '../components/Badge.svelte'
   import Icon from '../components/Icon.svelte'
@@ -27,11 +28,14 @@
   let screen: HTMLElement
   $effect(() => { openKey; screen?.scrollTo(0, 0) })
 
-  // Add: which Group, then its name. It starts switched off and opens so it can be set up.
+  // Add: which Group, its name, then what it watches. It starts switched off and opens showing the matching picker.
   const add = () => prompt.choose({ title: 'Group', text: '', options: room.map((g) => g.name), run: (name) => {
     const g = station.groups.find((x) => x.name === name)
-    if (g) prompt.text({ title: 'Name', text: '', value: 'New Lockout', run: (v) => { const l = addLockout(g, v); if (l) openKey = g.id + '|' + l.name } })
+    if (g) prompt.text({ title: 'Name', text: '', value: 'New Lockout', run: (v) =>
+      prompt.choose({ title: 'Source', text: 'What does it watch? This can be changed later.', options: LOCKOUT_SOURCES.map((x) => SOURCE_WORDS[x]), run: (src) => {
+        const l = addLockout(g, v, LOCKOUT_SOURCES.find((x) => SOURCE_WORDS[x] === src)); if (l) openKey = g.id + '|' + l.name } }) })
   } })
+  const setSource = (l: Lockout, src: Lockout['source']) => { if (l.source !== src) { logEdit(`${l.name}: source`, SOURCE_WORDS[l.source], SOURCE_WORDS[src]); l.source = src } }
   const askDelete = (g: Group, l: Lockout) => prompt.confirm({ title: `Delete ${l.name}?`, text: (l.engaged ? `It is ${l.kind === 'disable' ? `holding ${g.name} off` : `limiting ${g.name}`} right now. Deleting it lets ${g.name} run freely. ` : `It is removed from ${g.name}. `) + 'It cannot be brought back. To keep its settings and stop it acting, switch it off instead.', yes: 'Delete', run: () => { removeLockout(g, l); openKey = '' } })
 
   const live: Meta = { live: true }
@@ -43,18 +47,16 @@
   function setup(g: Group, l: Lockout): Section[] {
     const pumps = g.classes.filter((c) => c.kind === 'pump').reduce((n, c) => n + c.devices.length, 0)
     return [
-      { title: 'Source', rows: [
+      { title: 'Lockout', rows: [
         ['Name', l.name, { set: (v) => { l.name = g.lockouts.some((x) => x !== l && x.name === v) ? `${v} 2` : v; openKey = g.id + '|' + l.name } }],
         ['Group', g.name, live],
-        ['Source', SOURCE_WORDS[l.source], { options: LOCKOUT_SOURCES.map((x) => SOURCE_WORDS[x]), set: (v) => (l.source = LOCKOUT_SOURCES.find((x) => SOURCE_WORDS[x] === v)!) }],
-        ['Condition now', conditionNow(l, clock.now) ? 'True' : 'False', live],
       ] },
       { title: 'Timing', note: 'Delays stop it switching back and forth.', rows: [
         ['On delay', `${l.onDelay} s`, num(l.onDelay, 's', 0, 3600, (n) => (l.onDelay = n))],
         ['Off delay', `${l.offDelay} s`, num(l.offDelay, 's', 0, 3600, (n) => (l.offDelay = n))],
         ['Stays engaged at least', `${l.minMinutes} min`, num(l.minMinutes, 'min', 0, 1440, (n) => (l.minMinutes = n))],
       ] },
-      { title: 'Action', rows: [
+      { title: 'Then', rows: [
         ['While engaged', doesWord(l), { options: Object.keys(DOES), set: (v) => (l.kind = DOES[v]) }],
         ...(l.kind === 'limit' ? [['Pumps that may run', `${l.maxDevices}`, num(l.maxDevices, 'pumps', 0, Math.max(pumps, 1), (n) => (l.maxDevices = n))] as Row] : []),
         ...(l.kind === 'speed' ? [['Speed ceiling', `${l.maxSpeed} %`, num(l.maxSpeed, '%', 0, 100, (n) => (l.maxSpeed = n))] as Row] : []),
@@ -91,11 +93,20 @@
       <button type="button" class="switch" class:on={l.enabled} role="switch" aria-checked={l.enabled} aria-label="Switch {l.name} on or off" onclick={() => setLockoutEnabled(g, l, !l.enabled)}><i></i><b>{l.enabled ? 'On' : 'Off'}</b></button>
     </div>
     <div class="card read" id="lockoutSentence"><p>{sentence(l, g)}</p></div>
-    <Sections sections={setup(g, l)} slug="lockout-{g.id}-{l.name}" canEdit />
+    {@const parts = setup(g, l)}
+    <Sections sections={parts.slice(0, 1)} slug="lockout-{g.id}-{l.name}" canEdit />
 
-    {#if l.source === 'Schedule'}
-      <section id="schedule">
-        <div class="label">Schedule</div>
+    <!-- When: what it watches, chosen here, with what to fill in for that choice directly underneath -->
+    <section id="when">
+      <div class="label">When</div>
+      <div class="bar">
+        <span class="seg" id="source">
+          {#each LOCKOUT_SOURCES as src}<button type="button" class:on={l.source === src} data-source={src} onclick={() => setSource(l, src)}>{SOURCE_WORDS[src]}</button>{/each}
+        </span>
+        <span class="muted" id="conditionNow">Right now this is <b>{conditionNow(l, clock.now) ? 'true' : 'false'}</b>.</span>
+      </div>
+      {#if l.source === 'Schedule'}
+        <div id="schedule">
         <div class="card days">
           {#each DAYS as day, d}
             <div class="day" data-day={day}>
@@ -116,12 +127,10 @@
             </div>
           {/each}
         </div>
-      </section>
-    {/if}
-    {#if l.source === 'Instrument'}
-      {@const p = instrumentParts(l)}
-      <section id="instrument">
-        <div class="label">Instrument</div>
+        </div>
+      {:else}
+        {@const p = instrumentParts(l)}
+        <div id="instrument">
         <div class="card pick">
           <div class="win">
             <button type="button" class="chip wide" data-part="instrument" onclick={() => pickInstrument(l)}>{p.instrument}</button>
@@ -131,8 +140,11 @@
           {#if p.numeric}<div class="win"><span class="muted">Releases once it is back past the threshold by</span><button type="button" class="chip" data-part="deadband" onclick={() => pickDeadband(l)}>{p.deadband}</button></div>{/if}
           <p class="muted">{detail(l)}. A command from SCADA is chosen here as an instrument.</p>
         </div>
-      </section>
-    {/if}
+        </div>
+      {/if}
+    </section>
+
+    <Sections sections={parts.slice(1)} slug="lockout-{g.id}-{l.name}" canEdit />
     <div class="bar"><span class="gap"></span><button type="button" class="btn danger" id="deleteLockout" onclick={() => askDelete(g, l)}><Icon name="trash-2" size={16} /> Delete Lockout</button></div>
   {:else}
     <p class="muted" id="lockoutCount">{engaged ? `${engaged} of ${list.length} ${list.length === 1 ? 'lockout is' : 'lockouts are'} engaged.` : `None of the ${list.length} lockouts is engaged.`} A lockout releases by itself; nothing needs to be reset. When several are engaged on a group, the most restrictive wins.</p>
@@ -159,7 +171,7 @@
       {/each}
     </div>
     {#if factory}
-      <div class="bar">
+      <div class="bar" id="addLockoutBar">
         <button type="button" class="btn" id="addLockout" disabled={!room.length} onclick={add}><Icon name="plus" size={16} /> Add Lockout</button>
         <span class="muted" id="addLockoutWhy">{room.length ? `A new lockout starts switched off. Up to ${LOCKOUT_MAX} on each group.` : `Every group has its ${LOCKOUT_MAX} lockouts. Delete one to add another.`}</span>
       </div>
@@ -192,6 +204,8 @@
   .windows { flex: 1; display: flex; flex-direction: column; gap: 6px; }
   .win { display: flex; align-items: center; gap: 8px; }
   .until { flex: 1; font-size: 12px; }
+  #when { gap: 8px; }
+  #conditionNow b { font-weight: 600; color: var(--text-primary); }
   .pick { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   .pick p { font-size: 12px; }
   .chip.wide { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }

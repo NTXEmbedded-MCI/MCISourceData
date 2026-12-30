@@ -19,10 +19,11 @@
   const cellValue = (s: Section, row: string[], c: number) => (s.setCell ? row[c] : edits.get(cellKey(s, row, s.columns![c]), row[c]))
 
   /** Ask for a new value in the way that suits it, then hand it to `save` */
-  function ask(title: string, now: string, save: (v: string) => void, options?: string[], number?: NonNullable<Row[2]>['number'], secret = false) {
+  function ask(title: string, now: string, save: (v: string) => unknown, options?: string[], number?: NonNullable<Row[2]>['number'], secret = false) {
     // A password starts empty and is recorded only as having changed, never as what it was or is
     if (secret) return prompt.text({ title, text: 'It is shown as you type and hidden once saved.', value: '', run: (v) => { save(v); logSecret(title) } })
-    const done = (v: string) => { if (v !== now) { save(v); logEdit(title, now, v) } }
+    // A save that answers false was refused (it says why itself), so nothing is recorded
+    const done = (v: string) => { if (v !== now && save(v) !== false) logEdit(title, now, v) }
     if (options) prompt.choose({ title, text: '', options, value: now, run: done })
     else if (number) prompt.number({ title, text: '', ...number, run: (n) => done(String(n)) })
     else prompt.text({ title, text: '', value: now, run: done })

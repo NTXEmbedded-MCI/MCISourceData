@@ -9,6 +9,7 @@
   import { addOns, activeClass, allowedWindow, counts, fmt, goalSentence, groupStatus, say, shown, motionOf } from '../data/logic'
   import { nav } from '../stores/nav.svelte'
   import { tap } from '../tap'
+  import { incomplete, setupMark, setupRunning } from '../wizard'
 
   let { group }: { group: Group } = $props()
   const status = $derived(groupStatus(group))
@@ -16,14 +17,16 @@
   const active = $derived(activeClass(group))
   const note = $derived(group.lineFill ? 'Temporary goal while the pipe fills' : status.word === 'Held Off' ? (allowedWindow(group) ?? 'A lockout is holding it off') : active ? `${active.name} is running` : group.flow ? `Flow ${say(group.flow.value, group.flow.unit)}` : (group.goal?.measure ?? ''))
   const extras = $derived(addOns(group))
+  /** During the forced setup: this Group is finished, the one being set up, or still to come */
+  const mark = $derived(setupMark(group))
 </script>
 
-<div class="card group" style:--btn-color={group.color} use:tap={() => nav.go(['home', group.id])}>
+<div class="card group" class:later={mark === 'later'} class:now={mark === 'now'} data-setup={mark} style:--btn-color={group.color} use:tap={() => nav.go(['home', group.id])}>
   <div class="head">
     <PumpIcon motion={motionOf(group, status.tone)} />
     <div class="meta"><strong>{group.name}</strong><span class="muted">{c.running} of {c.total} {c.total === 1 ? 'pump' : 'pumps'} running</span></div>
   </div>
-  <div class="badges"><Badge word={status.word} tone={status.tone} /><Badge word={group.mode} /></div>
+  <div class="badges"><Badge word={status.word} tone={status.tone} /><Badge word={group.mode} />{#if mark === 'done'}<Badge word="Complete" tone="ok" />{:else if !setupRunning() && incomplete(group)}<Badge word="Incomplete" tone="warn" />{/if}</div>
   {#if group.goal}
     {@const a = shown(group.goal.actual, group.goal.unit, group.goal.decimals)}
     <div class="actual num">{fmt(a.n, a.decimals)}<small>{a.unit}</small></div>
@@ -34,7 +37,7 @@
     <!-- Its goal is simply to run. A schedule lockout says when it may. -->
     <div class="actual word">{c.running ? 'Running' : 'Off'}</div>
     <div class="aim">Goal: {goalSentence(group)}</div>
-    <div class="note muted">{allowedWindow(group) ?? 'Whenever it is allowed'}</div>
+    <div class="note muted">{group.goalPending ? 'Chosen with Edit on its page' : allowedWindow(group) ?? 'Whenever it is allowed'}</div>
   {/if}
   {#if extras.length}
     <div class="addons">
@@ -46,6 +49,8 @@
 
 <style>
   .group { display: flex; flex-direction: column; gap: 8px; padding: 14px; border-top: 3px solid var(--btn-color); min-width: 0; }
+  .group.later { opacity: .45; }
+  .group.now { outline: 3px solid var(--action); outline-offset: -1px; }
   .head { display: flex; align-items: center; gap: 11px; }
   .meta { display: flex; flex-direction: column; min-width: 0; }
   .meta strong { font-size: 17px; font-weight: 600; line-height: 1.25; }

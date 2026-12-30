@@ -12,6 +12,10 @@ class Nav {
   /** Set-up values on the page can be changed (Factory, on a Group, Class or Device page) */
   editing = $state(false)
 
+  /** Counts up when a page must be shown afresh even though it is already the one showing (the setup tour arriving at a
+      stop): whatever was opened inside it, such as one safety, is closed again */
+  fresh = $state(0)
+
   /** Menu sections the person has folded shut while on them, by route */
   shut = $state<Record<string, boolean>>({})
 

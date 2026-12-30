@@ -38,7 +38,7 @@
     <div class="label">Logo</div>
     <div class="card opt">
       <span class="logo"><img src={display.logo ?? floboy} alt="Current logo" id="logoPreview" /></span>
-      <span class="what"><strong>{display.logo ? 'Your logo' : 'FloBoy logo'}</strong><span class="muted">{problem || 'Shown in the top bar and on the screensaver, both on black, so a white or light logo works best.'}</span></span>
+      <span class="what"><strong>{display.logo ? 'Your logo' : 'FloBoy logo'}</strong><span class="muted">{problem || 'Shown on black. A white or light logo works best.'}</span></span>
       {#if session.can('Operator')}
         <input type="file" accept="image/png,image/svg+xml,image/jpeg,image/webp" bind:this={picker} onchange={chosen} id="logoFile" hidden />
         <button type="button" class="btn quiet" id="logoPick" onclick={() => picker?.click()}>Load From USB</button>

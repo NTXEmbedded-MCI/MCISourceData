@@ -79,6 +79,39 @@ export function trend(g: Group, range: RangeId): Trend | null {
     low: Math.min(...data), high: Math.max(...data), average: round(data.reduce((a, b) => a + b, 0) / data.length), inBand }
 }
 
+/** Another line to draw over the reading: each is scaled to its own lowest and highest, so they share one chart */
+export interface Series { id: string; label: string; unit: string; color: string; dash: string; data: number[]; now: number; low: number; high: number }
+/** A seeded wander between two limits that ends on the live value */
+function wander(now: number, lo: number, hi: number, seed: number, whole = false): number[] {
+  const out: number[] = []
+  let v = now
+  for (let i = 0; i < 60; i++) {
+    seed = (seed * 16807) % 2147483647
+    v = Math.min(hi, Math.max(lo, v + (seed / 2147483647 - 0.5) * (hi - lo) * (whole ? 0.5 : 0.12)))
+    out.unshift(whole ? Math.round(v) : Math.round(v * 10) / 10)
+  }
+  out[59] = now
+  return out
+}
+/** The other lines a Group can show beside its reading: flow, pumps running and VFD speed. Sample data. */
+export function extraSeries(g: Group, range: RangeId): Series[] {
+  const seed = 31 + RANGES.findIndex((r) => r.id === range) * 17 + g.name.length
+  const pumps = g.classes.filter((c) => c.kind === 'pump').flatMap((c) => c.devices)
+  const running = pumps.filter((d) => d.state === 'running'), speeds = running.filter((d) => d.speed !== undefined)
+  const speed = speeds.length ? Math.round(speeds.reduce((a, d) => a + d.speed!, 0) / speeds.length) : 0
+  const make = (id: string, label: string, unit: string, color: string, dash: string, data: number[]): Series => ({ id, label, unit, color, dash, data, now: data[59], low: Math.min(...data), high: Math.max(...data) })
+  return [
+    ...(g.flow ? [make('flow', 'Flow', g.flow.unit, '#0E7490', '7 4', wander(g.flow.value, g.flow.value * 0.6, g.flow.value * 1.25 + 10, seed))] : []),
+    ...(pumps.length ? [make('pumps', 'Pumps running', '', '#7C3AED', '', wander(running.length, 0, pumps.length, seed + 5, true))] : []),
+    ...(pumps.some((d) => d.speed !== undefined) ? [make('speed', 'VFD speed', '%', '#B45309', '2 4', wander(speed, 30, 100, seed + 9))] : []),
+  ]
+}
+/** How far back a point on the chart is: "Now", "45 min ago", "6 h ago" */
+export function agoWords(range: RangeId, index: number, points = 60): string {
+  const m = Math.round(((points - 1 - index) / (points - 1)) * { '1h': 60, '8h': 480, '24h': 1440 }[range])
+  return m === 0 ? 'Now' : m < 60 ? `${m} min ago` : `${m < 600 ? Math.round(m / 6) / 10 : Math.round(m / 60)} h ago`
+}
+
 /** Sample months, newest first */
 const MONTHLY = [['Month', 'Station flow', 'Busiest day', 'Pump hours'], ['Nov 2026', '4,120,000 gal', 'Nov 03 · 212,000 gal', '412 h'], ['Oct 2026', '5,640,000 gal', 'Oct 09 · 268,000 gal', '566 h'], ['Sep 2026', '6,980,000 gal', 'Sep 02 · 301,000 gal', '702 h']]
 /** Rows as a CSV file's text. Every value is quoted, so commas and quotes inside one are safe. */

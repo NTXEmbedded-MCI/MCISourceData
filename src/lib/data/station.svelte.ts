@@ -7,14 +7,17 @@
      Courtyard Fountain    runs whenever it is allowed  (one pump; a schedule lockout allows 8 AM – 6 PM)
    In Irrigation only one Class runs at a time: each hands over to the next when it is at maximum.
    Filters, Fertigation and Line Fill are add-ons of the Irrigation group. */
-import type { Device, DeviceClass, Group, Instrument, InstrumentKind, Lockout, Safety, Station, TimeWindow } from './types'
+import { NETWORK, RANGE_HIGH, TERMINALS, type Device, type DeviceClass, type Group, type Instrument, type InstrumentKind, type Lockout, type Safety, type Station, type TimeWindow } from './types'
 
 const instruments: Record<string, Instrument> = {}
 let next = 1
 /** Define an instrument and get its id back */
 function I(name: string, kind: InstrumentKind, value: number | boolean, unit?: string, quality: Instrument['quality'] = 'ok'): string {
   const id = `I${next++}`
-  instruments[id] = { id, name, kind, value, unit, quality }
+  // The sample station is wired and proved: each signal takes the next free terminal of its kind, then the network
+  const taken = Object.values(instruments).filter((i) => i.kind === kind).length
+  instruments[id] = { id, name, kind, value, unit, quality, terminal: TERMINALS[kind][taken] ?? NETWORK, tested: 'Nov 12 · M. Chen',
+    ...(kind === 'reading' ? { low: 0, high: RANGE_HIGH[unit ?? ''] ?? 100 } : {}) }
   return id
 }
 
@@ -70,7 +73,9 @@ const irrigation: Group = {
   id: 'irrigation', name: 'Irrigation', color: '#1D6FD1',
   blurb: 'Holds the sprinkler line at pressure.',
   goal: { measure: 'Discharge pressure', unit: 'psi', target: 100, actual: 96, band: 2, decimals: 0, instrument: discharge },
-  mode: 'Auto', enabled: true, lineFill: false, flow: { value: 1180, unit: 'gpm' }, settleSeconds: 20,
+  mode: 'Auto', enabled: true, lineFill: false, flow: { value: 1180, unit: 'gpm' }, settleSeconds: 60,
+  pid: { kp: 1.2, ki: 0.15, kd: 0, maxStep: 10 },
+  flowTotals: { resettable: 48_210_000, since: 'Jan 01', by: 'M. Chen', total: 212_940_000, hours: 6_120 },
   lineFillSetup: [['Runs one pump from', 'Main Pumps'], ['Start speed', '50 %'], ['Done at', '70 psi, held for 30 s'], ['Gives up after', '60 min (alarm only)']],
   instruments: [discharge, flow, inlet, irrigEnable],
   lockouts: [
@@ -80,10 +85,10 @@ const irrigation: Group = {
   classes: [
     { id: 'pm-pump', name: 'PM Pump', kind: 'pump', blurb: 'One small pump for small demands. It hands over to the Jockey Pump when it is at maximum.', startType: 'On/Off', sequencing: 'Fixed order', maxOn: 1, instruments: [],
       devices: [device('pm-pump', 'PM Pump', 'pump', { state: 'stopped', temperature: 96, amps: 0, flow: 0, hours: 6120, starts: 14210, hoursSinceService: 310, protections: [...startStop(), temp(96)] })] },
-    { id: 'jockey', name: 'Jockey Pump', kind: 'pump', blurb: 'One medium pump. It takes over from the PM Pump and hands over to the Main Pumps.', startType: 'Dedicated VFD', sequencing: 'Fixed order', maxOn: 1, instruments: [],
+    { id: 'jockey', name: 'Jockey Pump', kind: 'pump', entry: 'replace', blurb: 'One medium pump. It takes over from the PM Pump and hands over to the Main Pumps.', startType: 'Dedicated VFD', sequencing: 'Fixed order', maxOn: 1, instruments: [],
       devices: [device('jockey', 'Jockey Pump', 'pump', { drive: 'VFD', state: 'stopped', temperature: 104, amps: 0, flow: 0, hours: 3980, starts: 5230, hoursSinceService: 488, protections: [...startStop(), temp(104)],
         extra: [I('Jockey Pump Speed', 'reading', 0, '%')] })] },
-    { id: 'main-pumps', name: 'Main Pumps', kind: 'pump', blurb: 'Three large pumps that add up. The last one started is the first one stopped.', startType: 'Shared VFD', sequencing: 'Least runtime', maxOn: 3,
+    { id: 'main-pumps', name: 'Main Pumps', kind: 'pump', entry: 'replace', blurb: 'Three large pumps that add up. The last one started is the first one stopped.', startType: 'Shared VFD', sequencing: 'Least runtime', maxOn: 3,
       instruments: [sharedSpeed, sharedFault, flow],
       devices: [
         device('main-1', 'Main Pump 1', 'pump', { drive: 'VFD', state: 'running', speed: 64, reachedSpeed: true, temperature: 148, amps: 18.4, flow: 1180, hours: 4282, starts: 1904, hoursSinceService: 212, protections: [...startStop(), temp(148)],
@@ -116,6 +121,8 @@ const pondFill: Group = {
   blurb: 'Keeps the retention pond topped up from the wells, so irrigation always has water to draw.',
   goal: { measure: 'Pond level', unit: 'ft', target: 12, actual: 12.1, band: 0.5, decimals: 1, instrument: pondLevel },
   mode: 'Auto', enabled: true, lineFill: false,
+  pid: { kp: 0.8, ki: 0.05, kd: 0, maxStep: 100 },
+  flowTotals: { resettable: 9_640_000, since: 'Jan 01', by: 'M. Chen', total: 41_300_000, hours: 1_480 },
   instruments: [pondLevel, wellLow],
   lockouts: [
     lockout('Night Fill Only', { schedule: daily('06:00', 14), engaged: true }),
@@ -194,12 +201,13 @@ export const station: Station = $state({
   ],
   // Two blocks stack on the injection pump: the stop is listed first, so it wins over the run
   logic: [
-    { id: 'lb1', name: 'Fertigation Stop', enabled: true, hoa: 'Auto', rule: 'ANY', inputs: [{ input: fertTank, is: 'is below', value: 15 }, { input: sharedFault, is: 'is on', value: 0 }],
-      output: byName('Injection Pump Run Command'), action: 'Turn off', onDelay: 0, ifUnavailable: 'Turn output off', notify: 'When it turns on' },
-    { id: 'lb2', name: 'Fertigation Run', enabled: true, hoa: 'Auto', rule: 'ALL', inputs: [{ input: flow, is: 'is above', value: 1500 }, { input: irrigEnable, is: 'is on', value: 0 }],
-      output: byName('Injection Pump Run Command'), action: 'Turn on', onDelay: 10, ifUnavailable: 'Turn output off', notify: 'Never' },
+    // A chain: the first block's result is an input to the second, and only the second drives the pump
+    { id: 'lb1', name: 'Fertigation Permit', enabled: true, hoa: 'Auto', rule: 'ALL', inputs: [{ input: fertTank, is: 'is above', value: 15 }, { input: sharedFault, is: 'is off', value: 0 }],
+      output: '', onDelay: 0, ifUnavailable: 'Turn output off', notify: 'When it turns off' },
+    { id: 'lb2', name: 'Fertigation Run', enabled: true, hoa: 'Auto', rule: 'ALL', inputs: [{ input: 'block:lb1', is: 'is on', value: 0 }, { input: flow, is: 'is above', value: 1500 }, { input: irrigEnable, is: 'is on', value: 0 }],
+      output: byName('Injection Pump Run Command'), onDelay: 10, ifUnavailable: 'Turn output off', notify: 'Never' },
     { id: 'lb3', name: 'Low Water Supply', enabled: true, hoa: 'Auto', rule: 'ANY', inputs: [{ input: wellLow, is: 'is on', value: 0 }, { input: inlet, is: 'is below', value: 3 }],
-      output: '', action: 'Turn on', onDelay: 5, ifUnavailable: 'Turn output off', notify: 'When it turns on' },
+      output: '', onDelay: 5, ifUnavailable: 'Turn output off', notify: 'When it turns on' },
   ],
   faults: { softLimit: 3, windowMinutes: 60, reset: 'On screen', resetBy: 'Operator' },
 })

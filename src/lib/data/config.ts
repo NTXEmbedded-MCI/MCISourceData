@@ -11,7 +11,7 @@ import { events, stamp } from '../stores/events.svelte'
 import { session } from '../stores/session.svelte'
 import { system } from '../stores/system.svelte'
 
-const RUNTIME = new Set(['state', 'speed', 'atMaximum', 'atMinimum', 'reachedSpeed', 'fault', 'retries', 'restSeconds', 'temperature', 'amps', 'flow', 'hours', 'starts',
+const RUNTIME = new Set(['flowTotals', 'state', 'speed', 'atMaximum', 'atMinimum', 'reachedSpeed', 'fault', 'retries', 'restSeconds', 'temperature', 'amps', 'flow', 'hours', 'starts',
   'hoursSinceService', 'lastFlush', 'flushFrom', 'flushUntil', 'runUntil', 'engaged', 'condSince', 'engagedAt', 'heldPumps', 'reading', 'closeness', 'bypassUntil', 'stateBefore', 'actual', 'mode', 'lineFill', 'settling', 'capacitySince', 'protections'])
 const FORMAT = 'floboy-configuration'
 const who = () => session.user?.name ?? ''
@@ -19,9 +19,11 @@ const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 
 
 /** The configuration as text */
 export function snapshot(): string {
-  const s = { name: station.name, site: station.site, groups: station.groups, logic: station.logic, faults: station.faults, safeties: station.safeties }
+  // Each signal's definition (never its value), so a station can be started from this file on another panel
+  const instruments = Object.values(station.instruments).map(({ id, name, kind, unit, terminal, low, high }) => ({ id, name, kind, unit, terminal, low, high }))
+  const s = { name: station.name, site: station.site, endpoints: station.endpoints, instruments, groups: station.groups, logic: station.logic, faults: station.faults, safeties: station.safeties }
   const { connection, ssid, address } = system.network                        // how the panel is connected, never the Wi-Fi password
-  return JSON.stringify({ format: FORMAT, version: 1, station: s, settings: edits.values, network: { connection, ssid, address } }, (k, v) => (RUNTIME.has(k) ? undefined : v), 1)
+  return JSON.stringify({ format: FORMAT, version: 1, station: s, settings: edits.values, network: { connection, ssid, address }, cloud: { broker: system.cloud.broker, port: system.cloud.port, tls: system.cloud.tls }, unit: system.unit }, (k, v) => (RUNTIME.has(k) ? undefined : v), 1)
 }
 /** Write `from` into `to`, keeping the objects that are there (menus and screens hold on to them) */
 function put(to: Record<string, unknown>, from: Record<string, unknown>) {
@@ -36,7 +38,7 @@ function put(to: Record<string, unknown>, from: Record<string, unknown>) {
 }
 /** Put a configuration back. Returns why it was refused, or null when it was applied. */
 export function apply(text: string): string | null {
-  let file: { format?: string; station?: Record<string, unknown>; settings?: Record<string, string>; network?: { connection: string; ssid: string; address: string } }
+  let file: { format?: string; station?: Record<string, unknown>; settings?: Record<string, string>; cloud?: { broker: string; port: number; tls: boolean }; unit?: typeof system.unit; network?: { connection: string; ssid: string; address: string } }
   try { file = JSON.parse(text) } catch { return 'That file is not a FloBoy configuration.' }
   const s = file?.station
   if (file?.format !== FORMAT || !isObj(s) || !Array.isArray(s.groups)) return 'That file is not a FloBoy configuration.'
@@ -56,6 +58,13 @@ export function apply(text: string): string | null {
   })
   if (isObj(s.faults)) put(station.faults as unknown as Record<string, unknown>, s.faults)
   edits.values = { ...(file.settings ?? {}) }
+  if (file.unit) system.unit = { ...system.unit, ...file.unit }
+  if (file.cloud && (file.cloud.broker !== system.cloud.broker || file.cloud.port !== system.cloud.port)) system.cloud = { ...file.cloud, tested: '' }   // a different broker has not been proved
+  // Wiring comes back with the configuration; whether a signal has been proved does not
+  for (const i of (Array.isArray(s.instruments) ? s.instruments : []) as { id: string; terminal?: string; low?: number; high?: number }[]) {
+    const here = station.instruments[i.id]
+    if (here) { here.terminal = i.terminal; if (i.low !== undefined) here.low = i.low; if (i.high !== undefined) here.high = i.high }
+  }
   const n = file.network
   if (n) system.network = { connection: n.connection, ssid: n.ssid, address: n.address, password: n.ssid === system.network.ssid ? system.network.password : '' }   // a different network needs its password typed again
   return null

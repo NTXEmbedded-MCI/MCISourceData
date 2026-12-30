@@ -1,12 +1,13 @@
-<!-- One Group in full: its goal and how close it is, its mode, then its Classes as numbered rows in the
-     order they hand over. Only one Class works at a time: when it is at maximum and the goal is still not
-     met, the Group turns it off and the next one on. Each row has one bar segment per Device.
+<!-- One Group in full: its goal and how close it is, its mode, then its Classes as numbered rows in
+     order. When a Class is at maximum and the goal is still not met, the next one starts: it either
+     replaces the one before (hand-off) or adds to it, as set per Class. Each row has one bar segment per Device.
      Line Fill, when the Group has it, is a temporary goal shown under the goal. Add-ons (Filters,
      Fertigation) each have their own section. With Edit (Factory), the Group's set-up shows at the top
      with a pencil beside each value. -->
 <script lang="ts">
   import { untrack } from 'svelte'
   import Badge from '../components/Badge.svelte'
+  import CardRow from '../components/CardRow.svelte'
   import Goal from '../components/Goal.svelte'
   import GoalBar from '../components/GoalBar.svelte'
   import Icon from '../components/Icon.svelte'
@@ -16,17 +17,29 @@
   import FertNote from '../components/FertNote.svelte'
   import { detail as lockDetail, does, stateOf, watches } from '../data/lockouts'
   import { MODES, type Group, type GroupMode } from '../data/types'
-  import { wizardNotice, reprimeBlocked, reprimeNow, REPRIME_SECONDS, lineFillBlocked, setLineFill, setMode, setSetpoint, setpointLimits } from '../data/actions'
+  import { wizardNotice, resetGroupFlow, reprimeBlocked, reprimeNow, REPRIME_SECONDS, lineFillBlocked, setLineFill, setMode, setSetpoint, setpointLimits } from '../data/actions'
   import Sections from '../components/Sections.svelte'
   import { groupSetup } from '../data/setup'
   import { mayAct, nav } from '../stores/nav.svelte'
   import { prompt } from '../stores/prompt.svelte'
+  import { open as editsOpen } from '../stores/edits.svelte'
   import { session } from '../stores/session.svelte'
-  import { activeClass, capacityNote, say, shown, toStored } from '../data/logic'
+  import { changeGoal, goalChoices, addClass, addOn, addOnChoices, askDelete, missing, removeLineFill, setupHolds, setupMark, setupRunning, WIZARD } from '../wizard'
+  import { activeClass, capacityNote, fmt, say, shown, toStored } from '../data/logic'
 
   let { group }: { group: Group } = $props()
   const fillBlocked = $derived(lineFillBlocked(group))
-  const askFill = (on: boolean) => prompt.confirm({ title: on ? `Start Line Fill on ${group.name}?` : 'End Line Fill?', text: on ? 'One pump fills the empty pipe gently. Until it is done, this replaces the normal goal.' : 'The group goes back to its normal goal.', yes: on ? 'Start Line Fill' : 'End Line Fill', run: () => setLineFill(group, on) })
+  const askFill = (on: boolean) => prompt.confirm({ title: on ? `Start Line Fill on ${group.name}?` : 'End Line Fill?', text: on ? 'One pump fills the empty pipe gently. This replaces the normal goal. Stay at the station until the fill is done, then end it: the group stays in Line Fill until someone does.' : 'The group goes back to its normal goal.', yes: on ? 'Start Line Fill' : 'End Line Fill', run: () => setLineFill(group, on) })
+  const askFlowReset = () => prompt.confirm({ title: `Reset ${group.name} flow total?`, text: `The resettable total goes from ${fmt(group.flowTotals!.resettable)} gal to 0 and cannot be brought back. The lifetime total is not changed. The reset is recorded with your name.`, yes: 'Reset to 0', run: () => resetGroupFlow(group) })
+  const held = $derived(setupHolds(group))
+  const lacks = $derived(missing(group))
+  /** A button beside something missing does the thing itself where it can: the goal's pick-list, Add Class, a signal's set-up */
+  function fix(m: { route: string[]; fix: string; signal?: string }) {
+    nav.go(m.route); nav.editing = true
+    if (m.fix === 'Choose Goal') prompt.choose({ title: 'Goal', text: `What does ${group.name} do?`, options: goalChoices(group).filter((o) => o !== 'Not chosen'), run: (v) => { changeGoal(group, v) } })
+    else if (m.fix === 'Add Class') addClass(group)
+    else if (m.signal) editsOpen.signal = m.signal
+  }
   const capacity = $derived(capacityNote(group))
   const cantReprime = $derived(group.reprime ? reprimeBlocked(group) : null)
   const askReprime = () => prompt.confirm({ title: 'Run a re-prime now?', text: `The vacuum pump runs for ${REPRIME_SECONDS} s, then stops. The group carries on as before.`, yes: 'Run Re-Prime', run: () => reprimeNow(group) })
@@ -71,7 +84,8 @@
     {#if mayAct('Operator')}
       <div class="controls" id="groupControls">
         <span class="label">Mode</span>
-        <span class="modes">{#each MODES as m}<button type="button" class:on={group.mode === m} disabled={group.mode === m} data-mode={m} onclick={() => askMode(m)}>{m}</button>{/each}</span>
+        <span class="modes">{#each MODES as m}<button type="button" class:on={group.mode === m} disabled={group.mode === m || (m !== 'Off' && !!held)} data-mode={m} onclick={() => askMode(m)}>{m}</button>{/each}</span>
+        {#if held}<span class="muted" id="setupHold">{missing(group).length ? 'Stays in Off while incomplete.' : 'Stays in Off until Start Up is run.'}</span>{/if}
         {#if group.goal}<button type="button" class="btn quiet" id="changeSetpoint" onclick={askSetpoint}>Change Setpoint</button>{/if}
         {#if group.reprime}<button type="button" class="btn" id="reprimeNow" disabled={!!cantReprime} onclick={askReprime}>Run Re-Prime Now</button>{#if cantReprime}<span class="muted" id="reprimeWhy">{cantReprime}</span>{/if}{/if}
       </div>
@@ -79,7 +93,17 @@
     <Notice needs="Operator" to={group.goal ? 'change the mode or setpoint' : 'change the mode'} built />
   </div>
 
-  {#if session.user?.role === 'Factory' && !nav.editing}<p class="muted preview" id="previewHint"><Icon name="pencil" size={14} /> This is what the customer sees. Tap Edit to show the controls and set-up.</p>{/if}
+  <!-- What this Group still needs before it can run, each with the way to where it is put right -->
+  {#if lacks.length && !setupRunning()}
+    <div class="card lacks" id="incomplete">
+      <div class="lhead"><Badge word="Incomplete" tone="warn" /><span class="muted">It stays in Off until nothing here is missing.</span></div>
+      {#each lacks as m}
+        <div class="lack"><span><Icon name="triangle-alert" size={15} /> {m.text}</span>
+          {#if session.can('Factory')}<button type="button" class="btn quiet small" data-fix={m.fix} onclick={() => fix(m)}>{m.route.length > 2 ? 'Go There' : m.fix}</button>{/if}</div>
+      {/each}
+    </div>
+  {/if}
+  {#if session.user?.role === 'Factory' && !nav.editing && !setupRunning()}<p class="muted preview" id="previewHint"><Icon name="pencil" size={14} /> This is what the customer sees. Tap Edit to show the controls and set-up.</p>{/if}
   {#if nav.editing}<div class="setup" id="setup"><Sections sections={groupSetup(group)} slug="group-{group.id}" canEdit /></div>{/if}
 
   <!-- A temporary goal is for the people who run the station: hidden from someone signed out -->
@@ -89,21 +113,26 @@
       <div class="card fill">
         <div class="fillhead"><span><strong>{group.lineFill ? 'Filling the line' : 'Line Fill'}</strong><span class="muted">Fills an empty pipe gently with one pump. While it runs, it replaces the goal above.</span></span>
           <Badge word={group.lineFill ? 'Filling' : 'Not Running'} tone={group.lineFill ? 'warn' : 'standby'} />
-          {#if mayAct('Factory')}
+          {#if mayAct('Operator')}
             {#if group.lineFill}<button type="button" class="btn" id="lineFillEnd" onclick={() => askFill(false)}>End Line Fill</button>
             {:else}<button type="button" class="btn quiet" id="lineFillStart" disabled={!!fillBlocked} onclick={() => askFill(true)}>Start Line Fill</button>{/if}
           {/if}
         </div>
-        {#if mayAct('Factory') && fillBlocked}<p class="muted" id="lineFillWhy">{fillBlocked}</p>{/if}
+        {#if mayAct('Operator') && !group.lineFill && fillBlocked}<p class="muted" id="lineFillWhy">{fillBlocked}</p>{/if}
+        {#if nav.editing && WIZARD && !group.lineFill}<div class="addbar"><button type="button" class="btn danger end" id="removeLineFill" onclick={() => removeLineFill(group)}><Icon name="trash-2" size={16} /> Remove Line Fill</button></div>{/if}
         <div class="grid">{#each group.lineFillSetup as [k, v] (k)}<div><span class="label">{k}</span><strong>{v}</strong></div>{/each}</div>
       </div>
     </section>
   {/if}
 
-  {#if called.length}
+  {#if !group.classes.length}<p class="muted" id="noClasses">This group has no classes yet.</p>{/if}
+  {#if called.length || session.can('Factory')}
     <section id="classRows">
       <div class="label">{called.length > 1 ? 'Classes' : 'Class'}</div>
-      {#each called as c, i (c.id)}<ClassRow {group} cls={c} n={called.length > 1 ? i + 1 : 0} open={open === c.id} ontoggle={() => toggle(c.id)} />{/each}
+      <!-- Classes stand in a row of cards, three showing, like the Groups on Home and the Devices of a Class: tap one to open it, swipe for more -->
+      <CardRow id="classCards" name="class" word="Classes" total={called.length} extra={session.can('Factory') ? 1 : 0}>{#each called as c, i (c.id)}<ClassRow {group} cls={c} n={called.length > 1 ? i + 1 : 0} card mark={setupMark(group, c)} open={false} ontoggle={() => {}} />{/each}
+        <!-- For Factory, the place the next Class goes: a dashed card beside the others, as Add Group is on Home -->
+        {#if session.can('Factory') && !setupRunning()}<button type="button" class="addcard" id="addClass" onclick={() => (WIZARD ? addClass(group) : prompt.confirm(wizardNotice('class')))}><Icon name="plus" size={22} /><strong>Add Class</strong><span class="muted">{WIZARD ? 'A collection of like devices' : 'Opens the setup wizard'}</span></button>{/if}</CardRow>
     </section>
   {/if}
 
@@ -122,6 +151,35 @@
       {#if c.kind === 'fertigation'}<FertNote cls={c} />{/if}
     </section>
   {/each}
+  {#if nav.editing}
+    <!-- Add-ons the Group does not have yet, each an empty place to tap. One it has shows as its own section above. -->
+    {#if WIZARD}
+      <section id="addOns">
+        <div class="label">Add-Ons</div>
+        <div class="slots">
+          {#each addOnChoices(group) as a (a.id)}
+            <button type="button" class="slot" data-addon={a.id} disabled={!!a.why} onclick={() => addOn(group, a.id)}><span class="top"><Icon name="plus" size={18} /><strong>{a.label}</strong></span><span class="muted">{a.why ?? a.blurb}</span></button>
+          {:else}
+            <p class="muted" id="allAddOns">This group has every add-on: filters, fertigation and Line Fill.</p>
+          {/each}
+        </div>
+      </section>
+    {/if}
+  {/if}
+  {#if group.flowTotals}
+    {@const f = group.flowTotals}
+    <section id="flowTotals">
+      <div class="label">Flow</div>
+      <div class="card fill">
+        <div class="grid">
+          <div><span class="label">Resettable total</span><strong class="num" id="flowResettable">{fmt(f.resettable)} gal</strong><span class="muted">Since {f.since} · {f.by}</span></div>
+          <div><span class="label">Lifetime total</span><strong class="num">{fmt(f.total)} gal</strong><span class="muted">Never reset</span></div>
+          <div><span class="label">Hours</span><strong class="num">{fmt(f.hours)} h</strong><span class="muted">With flow</span></div>
+          {#if mayAct('Factory')}<div class="end"><button type="button" class="btn danger" id="flowReset" disabled={f.resettable === 0} onclick={askFlowReset}>Reset Total</button></div>{/if}
+        </div>
+      </div>
+    </section>
+  {/if}
   <section>
     <div class="label">Lockouts</div>
     <div class="card rows" id="lockouts">
@@ -137,8 +195,8 @@
     </div>
   </section>
 
-  <InstrumentList ids={group.instruments} empty="This group reads no instruments of its own. Its classes do." />
-  {#if nav.editing}<div class="addbar"><button type="button" class="btn quiet" id="addClass" onclick={() => prompt.confirm(wizardNotice('class'))}><Icon name="plus" size={16} /> Add Class</button><span class="muted">Opens the setup wizard.</span></div>{/if}
+  <InstrumentList ids={group.instruments} keep={group.goal ? [group.goal.instrument] : []} owner={group.name} empty="This group reads no instruments of its own. Its classes do." />
+  {#if nav.editing && WIZARD && !setupRunning()}<div class="addbar"><button type="button" class="btn danger end" id="deleteGroup" onclick={() => askDelete(group)}><Icon name="trash-2" size={16} /> Delete Group</button></div>{/if}
 </div>
 
 <style>
@@ -168,6 +226,25 @@
   .grid > div { display: flex; flex-direction: column; gap: 1px; }
   .grid .label { font-size: 10px; }
   .grid strong { font-weight: 600; }
+  #flowTotals .grid { padding-top: 0; border-top: 0; align-items: center; }
+  .grid .muted { font-size: 12px; }
+  .grid .end { align-items: flex-end; }
+  .lacks { padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; border-left: 4px solid var(--status-warn); }
+  .lhead { display: flex; align-items: center; gap: 10px; }
+  .lhead .muted { font-size: 12px; }
+  .addcard { min-height: 132px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 2px dashed var(--action); border-radius: var(--radius-card); background: transparent; color: var(--action); cursor: pointer; }
+  .addcard strong { font-size: 16px; font-weight: 600; }
+  .addcard .muted { font-size: 12px; }
+  .lack { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; font-size: 15px; }
+  .lack > span { display: inline-flex; align-items: center; gap: 7px; }
+  .small { min-height: 36px; padding: 0 12px; font-size: 12px; }
+  .slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .slot { display: flex; flex-direction: column; gap: 3px; min-height: 64px; padding: 10px 12px; text-align: left; border: 2px dashed var(--action); border-radius: var(--radius-card); background: transparent; color: var(--action); cursor: pointer; }
+  .slot .top { display: flex; align-items: center; gap: 6px; }
+  .slot strong { font-size: 14px; font-weight: 600; }
+  .slot .muted { font-size: 12px; }
+  .slot:disabled { border-color: var(--border-input); color: var(--text-disabled); cursor: default; }
+  @container content (max-width: 499px) { .slots { grid-template-columns: minmax(0, 1fr); } }
   .state { display: flex; align-items: center; gap: 10px; }
   .rows strong { font-weight: 600; }
 </style>

@@ -9,6 +9,7 @@
 import { lockout, station } from './station.svelte'
 import { events, stamp } from '../stores/events.svelte'
 import { session } from '../stores/session.svelte'
+import { setupHolds } from '../wizard'
 import { announce, BANNER_SECONDS } from '../stores/announce.svelte'
 import { display } from '../stores/display.svelte'
 import { system } from '../stores/system.svelte'
@@ -87,6 +88,7 @@ const before = new Map<string, Map<string, Pick<Device, 'state' | 'speed' | 'atM
     Auto hands control back to the station. */
 export function setMode(g: Group, mode: GroupMode): boolean {
   if (!session.can('Operator') || g.mode === mode) return false
+  if (mode !== 'Off' && setupHolds(g)) return false                       // a Group still being set up stays in Off until Done
   const pumps = g.classes.filter((c) => c.kind === 'pump').flatMap((c) => c.devices)
   if (g.mode === 'Auto') before.set(g.id, new Map(pumps.map((d) => [d.id, { state: d.state, speed: d.speed, atMaximum: d.atMaximum }])))
   if (mode === 'Off') for (const d of pumps) if (d.state === 'running') { d.state = 'stopped'; d.atMaximum = false; drive(d, false) }
@@ -138,7 +140,7 @@ export function runByHand(g: Group, d: Device, run: boolean): boolean {
 /** Line Fill: a temporary goal that fills an empty pipe gently before normal running. It can only be
     started while the Group's pumps are stopped. */
 export function lineFillBlocked(g: Group): string | null {
-  if (!session.can('Factory')) return 'Only Factory can start Line Fill.'
+  if (!session.can('Operator')) return 'Sign in to start Line Fill.'
   if (!g.lineFill && g.classes.some((c) => c.kind === 'pump' && c.devices.some((d) => d.state === 'running'))) return 'Its pumps must be stopped first. Put the group in Off.'
   return null
 }
@@ -166,7 +168,7 @@ export const BYPASS_MINUTES = 30
 /** Bypass a safety for a while (the design's "timed override"): it is ignored until the time runs out,
     then goes back to watching by itself. Only safeties set up to allow it can be bypassed. */
 export function bypass(s: Safety, now = Date.now()): boolean {
-  if (!session.can('Factory') || !s.allowBypass || s.state === 'bypassed') return false
+  if (!session.can('Operator') || !s.allowBypass || !s.enabled || s.state === 'bypassed') return false
   s.stateBefore = s.state
   s.state = 'bypassed'
   s.bypassUntil = now + BYPASS_MINUTES * 60_000
@@ -241,11 +243,11 @@ export function watchCapacity(now: number) {
 
 export const lockoutFull = (g: Group) => g.lockouts.length >= LOCKOUT_MAX
 /** A new lockout starts switched off and empty, so adding one never stops a Group by surprise */
-export function addLockout(g: Group, name: string): Lockout | null {
+export function addLockout(g: Group, name: string, source: Lockout['source'] = 'Schedule'): Lockout | null {
   if (!session.can('Factory') || lockoutFull(g) || !name.trim()) return null
   let unique = name.trim()
   for (let i = 2; g.lockouts.some((l) => l.name === unique); i++) unique = `${name.trim()} ${i}`
-  g.lockouts.push(lockout(unique, { enabled: false }))
+  g.lockouts.push(lockout(unique, { enabled: false, source }))
   events.log('change', `Lockout "${unique}" added to ${g.name}`, who())
   return g.lockouts[g.lockouts.length - 1]
 }
@@ -333,13 +335,67 @@ export function reprimeNow(g: Group, now = Date.now()): boolean {
 
 /* ── The panel: flow counter and restart ──────────────────────────────── */
 
-/** Zero the resettable flow counter. The life-to-date counter can never be reset. */
-export function resetFlowYear(): boolean {
-  if (!session.can('Factory')) return false
-  events.log('change', `Station Flow, this year reset to 0 (it was ${fmt(system.flowYear.gallons)} gal)`, who())
-  system.flowYear = { gallons: 0, reset: today(), by: who() }
+/** Zero a Group's resettable flow total. Its lifetime total can never be reset. Totals are billed against, so
+    the reset is recorded with who did it. */
+export function resetGroupFlow(g: Group): boolean {
+  const f = g.flowTotals
+  if (!session.can('Factory') || !f || f.resettable === 0) return false
+  events.log('change', `${g.name} resettable flow total reset to 0 (it was ${fmt(f.resettable)} gal)`, who())
+  f.resettable = 0; f.since = today(); f.by = who()
   return true
 }
+
+/* ── Classes: add to the one before, or replace it ────────────────────── */
+
+/** Set how a Class joins the one before it, and put the pumps where that leaves them: with "add" the Class
+    before the one working runs on at maximum; with "replace" it is stopped. Only acts in Auto. */
+export function setEntry(g: Group, c: DeviceClass, entry: 'add' | 'replace'): boolean {
+  if (!session.can('Factory') || c.kind !== 'pump' || (c.entry ?? 'replace') === entry) return false
+  c.entry = entry
+  events.log('change', `${c.name} now ${entry === 'add' ? 'adds to' : 'replaces'} the class before it`, who())
+  const order = g.classes.filter((x) => x.kind === 'pump'), active = activeClass(g)
+  if (g.mode !== 'Auto' || !active || !g.goal) return true
+  let keep = true                                                                // walking back from the Class doing the work
+  for (let i = order.findIndex((x) => x.id === active.id); i > 0; i--) {
+    keep = keep && order[i].entry === 'add'
+    for (const d of order[i - 1].devices) {
+      if (d.state === 'faulted' || d.state === 'off') continue
+      if (keep && d.state !== 'running') { d.state = 'running'; d.atMaximum = true; if (d.speed !== undefined) d.speed = 100; d.starts += 1; drive(d, true) }
+      else if (!keep && d.state === 'running') { d.state = 'stopped'; d.atMaximum = false; drive(d, false) }
+    }
+  }
+  return true
+}
+
+/* ── Winterization: a reminder once a year, on a date the site chooses ── */
+
+export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+/** The next "winterize by" date, how many days away it is, and whether to remind now. A site in the southern
+    hemisphere simply sets a different month: the screen does not guess the climate. */
+export function winterDue(now: number): { date: string; days: number; show: boolean } {
+  const w = system.winter, today = new Date(now), year = today.getFullYear()
+  const at = (y: number) => new Date(y, w.month - 1, w.day).getTime()
+  const due = at(w.doneYear === year || now > at(year) + 60 * 86_400_000 ? year + 1 : year)
+  const days = Math.ceil((due - now) / 86_400_000)
+  return { date: `${MONTHS[w.month - 1]} ${w.day}`, days, show: w.on && days <= w.weeks * 7 }
+}
+/** Mark this year's winterization as done: the reminder goes away until next year */
+export function winterDone(now = Date.now()): boolean {
+  if (!session.can('Operator')) return false
+  const due = winterDue(now)
+  system.winter.doneYear = new Date(now + Math.max(0, due.days) * 86_400_000).getFullYear()
+  events.log('service', 'Winterization marked done for this season', who())
+  return true
+}
+
+/** Prove the cloud connection. In this sample it always answers; the real HMI reports what the broker said. */
+export function testCloud(): boolean {
+  if (!session.can('Factory') || !system.cloud.broker) return false
+  system.cloud.tested = stamp()
+  events.log('change', `Cloud connection tested: ${system.cloud.broker} answered`, who())
+  return true
+}
+
 export const RESTART_SECONDS = 3
 /** Restart the screen. The pumps keep running; whoever was signed in is signed out. */
 export function restartScreen(now = Date.now()): boolean {
@@ -356,7 +412,7 @@ export function restartScreen(now = Date.now()): boolean {
 
 export const CHECK_SECONDS = 2
 /** The newer version the sample update server offers. Once it is installed there is nothing newer. */
-const OFFERED = '0.27.1'
+const OFFERED = '0.41.3'
 /** Ask whether newer software is available. Anyone signed in may check. */
 export function checkForUpdate(): boolean {
   if (!session.can('Operator') || system.update.state === 'checking' || system.update.state === 'installing') return false
@@ -379,7 +435,7 @@ export function installUpdate(): boolean {
 /** Adding a Group, Class or Device needs wiring, protections and a place in the order, so it is done in the
     setup wizard. The wizard comes later; until then the buttons say so. */
 export const wizardNotice = (what: 'group' | 'class' | 'device') => ({ title: 'Setup Wizard', yes: 'OK', run: () => {},
-  text: `Adding a ${what} is done in the setup wizard, which walks through its signals, protections and place in the order. The wizard is not part of this version yet.` })
+  text: `Adding a ${what} is done in the setup wizard, which walks through its signals, protections and place in the order. Every group must be Off first. The wizard is not part of this version yet.` })
 
 /** Record that a password was changed, without the password */
 export function logSecret(what: string) {

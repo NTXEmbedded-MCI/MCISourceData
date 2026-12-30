@@ -1,5 +1,5 @@
 <!-- Station Safeties: every protection, what it guards, its limit next to the live reading, and how close
-     it is to tripping. Tripped and bypassed safeties come first. Factory can bypass one for a while, switch
+     it is to tripping. Tripped and bypassed safeties come first. An Operator can bypass one for a while. Factory can also switch
      one on or off, and open one to change its limit, delay, response and restarts. Up to four user-defined
      safeties can be added and deleted; the built-in ones cannot be deleted. -->
 <script lang="ts">
@@ -19,6 +19,7 @@
 
   const ORDER = ['tripped', 'bypassed', 'suppressed', 'warning', 'clear', 'off']
   const factory = $derived(session.can('Factory'))
+  const operator = $derived(session.can('Operator'))
   const list = $derived([...station.safeties].sort((a, b) => ORDER.indexOf(stateOf(a).key) - ORDER.indexOf(stateOf(b).key)))
   const askBypass = (s: Safety) => prompt.confirm({ title: `Bypass ${s.name}?`, text: `${s.level}: ${s.assignedTo}. For ${BYPASS_MINUTES} minutes this safety will not act (${s.action.toLowerCase()}). It goes back to watching by itself, and the bypass is recorded.`, yes: `Bypass for ${BYPASS_MINUTES} min`, run: () => bypass(s) })
   const key = (s: Safety) => s.name + '|' + s.assignedTo
@@ -74,7 +75,7 @@
     <Sections sections={setup(open)} slug="safety-{key(open)}" canEdit />
     {#if open.userDefined}<div class="bar"><span class="gap"></span><button type="button" class="btn danger" id="deleteSafety" onclick={() => askDelete(open)}><Icon name="trash-2" size={16} /> Delete Safety</button></div>{/if}
   {:else}
-    <Notice needs="Factory" to="bypass or change a safety" built />
+    {#if operator && !factory}<p class="muted" id="safetyRole">You can bypass a safety for {BYPASS_MINUTES} minutes. Only Factory can change one.</p>{:else}<Notice needs="Operator" to="bypass a safety" built />{/if}
     <div class="card rows" id="safetyList">
       {#each list as s (key(s))}
         {@const st = stateOf(s)}
@@ -88,19 +89,19 @@
             <span class="bar2" aria-hidden="true"><span class={st.tone} style:width="{Math.max(3, s.closeness)}%"></span></span>
           </span>
           <span class="b"><Badge word={s.enabled && s.state === 'bypassed' && s.bypassUntil ? `Bypassed ${countdown(s.bypassUntil - clock.now)}` : st.word} tone={st.tone} /></span>
-          {#if factory}
+          {#if operator}
             <span class="act">
               {#if s.state === 'bypassed'}<button type="button" class="btn" data-act="end" onclick={() => endBypass(s)}>End Bypass</button>
               {:else if s.allowBypass && s.enabled}<button type="button" class="btn quiet" data-act="bypass" onclick={() => askBypass(s)}>Bypass</button>
               {:else if !s.allowBypass}<span class="muted">Cannot be bypassed</span>{/if}
-              <button type="button" class="btn" data-act="open" onclick={() => (openKey = key(s))}>Open</button>
+              {#if factory}<button type="button" class="btn" data-act="open" onclick={() => (openKey = key(s))}>Open</button>{/if}
             </span>
           {/if}
         </div>
       {/each}
     </div>
     {#if factory}
-      <div class="bar">
+      <div class="bar" id="addSafetyBar">
         <button type="button" class="btn" id="addSafety" disabled={!canAddSafety()} onclick={add}><Icon name="plus" size={16} /> Add Safety</button>
         <span class="muted" id="addSafetyWhy">{canAddSafety() ? `${userCount()} of ${SAFETY_USER_MAX} user-defined safeties used. A new one starts switched off.` : `All ${SAFETY_USER_MAX} user-defined safeties are used. Delete one to add another.`}</span>
       </div>

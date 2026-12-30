@@ -44,6 +44,7 @@ export function toStored(n: number, unit: string): number {
 /** "Hold 100 psi" — the Group's goal as a sentence */
 export function goalSentence(g: Group): string {
   if (g.lineFill) { const done = g.lineFillSetup?.find((r) => r[0] === 'Done at')?.[1]; return `Fill the line${done ? ` to ${done.split(',')[0]}` : ''}` }
+  if (g.goalPending) return 'Not chosen yet'
   if (!g.goal) return 'Run'
   const { target, adjusted, unit } = g.goal
   return `Hold ${say(adjusted ?? target, unit, 0, { trim: true })}`
@@ -119,10 +120,11 @@ export function classStatus(g: Group, c: DeviceClass): Status {
   if (c.kind === 'filter') return n.running ? { word: 'Flushing', tone: 'ramp' } : { word: 'On', tone: 'ok' }
   if (c.kind === 'fertigation') return n.running ? { word: 'Running', tone: 'ok' } : { word: 'Off', tone: 'standby' }
   if (!g.goal) return n.running ? { word: 'Running', tone: 'ok' } : { word: 'Standby', tone: 'standby' }
-  // One Class works at a time. The ones before it in the order have handed over; the ones after wait.
+  // The last Class running is the one adjusting. A Class before it has handed over (its successor replaced it) or
+  // is still running at maximum (its successor added to it); the ones after wait.
   const order = g.classes.filter((x) => x.kind === 'pump'), active = activeClass(g)
   if (active?.id === c.id) return classAtMaximum(c) ? { word: 'At Maximum', tone: 'ok' } : withinBand(g) ? { word: 'Running', tone: 'ok' } : { word: 'Adjusting', tone: 'ramp' }
-  if (active && order.findIndex((x) => x.id === c.id) < order.findIndex((x) => x.id === active.id)) return { word: 'Handed Over', tone: 'standby' }
+  if (active && order.findIndex((x) => x.id === c.id) < order.findIndex((x) => x.id === active.id)) return n.running ? { word: 'At Maximum', tone: 'ok' } : { word: 'Handed Over', tone: 'standby' }
   return { word: 'Standby', tone: 'standby' }
 }
 
@@ -150,6 +152,26 @@ export function nextToStart(c: DeviceClass): Device | null {
 }
 
 /** A Class is at maximum when every running device is at maximum and nothing more may start */
+/** The pump Class before this one in the Group's order, if any */
+export function classBefore(g: Group, c: DeviceClass): DeviceClass | null {
+  const order = g.classes.filter((x) => x.kind === 'pump'), i = order.findIndex((x) => x.id === c.id)
+  return i > 0 ? order[i - 1] : null
+}
+/** "Replaces Jockey Pump" or "Adds to Jockey Pump"; nothing for the first Class */
+export function entryWords(g: Group, c: DeviceClass): string {
+  const before = c.kind === 'pump' ? classBefore(g, c) : null
+  return before ? `${c.entry === 'add' ? 'Adds to' : 'Replaces'} ${before.name}` : ''
+}
+/** The Group's pump Classes as a sentence: "PM Pump hands over to Jockey Pump, then Main Pumps add" */
+export function sequenceWords(g: Group): string {
+  return g.classes.filter((c) => c.kind === 'pump').map((c, i) => (i === 0 ? c.name : c.entry === 'add' ? `adds ${c.name}` : `hands over to ${c.name}`)).join(', then ')
+}
+/** The step the PID is asking for right now, as a share of pumping power: positive adds, negative removes, zero inside the band */
+export function pidStep(g: Group): number {
+  if (!g.goal || !g.pid || withinBand(g)) return 0
+  const step = g.pid.kp * (setpointInForce(g)! - g.goal.actual)
+  return Math.round(Math.max(-g.pid.maxStep, Math.min(g.pid.maxStep, step)) * 10) / 10
+}
 export function classAtMaximum(c: DeviceClass): boolean {
   const running = c.devices.filter((d) => d.state === 'running')
   return running.length > 0 && running.every((d) => d.atMaximum) && nextToStart(c) === null

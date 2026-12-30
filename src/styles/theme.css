@@ -132,6 +132,7 @@ button.card { text-align: left; cursor: pointer; padding: 0; }
 /* Add Group / Class / Device: a quiet button with a note beside it */
 .addbar { display: flex; align-items: center; gap: 10px; }
 .addbar .btn { min-height: 40px; }
+.addbar .end { margin-left: auto; }
 
 /* ── Narrow screens ──────────────────────────────────────────────────────
    When the page area is under 500 px wide (a phone, or a narrow window), everything stacks: Group cards
@@ -144,9 +145,9 @@ button.card { text-align: left; cursor: pointer; padding: 0; }
   .content .grid-2, .content .grid-3 { grid-template-columns: minmax(0, 1fr); }
   .content .screen .wide { grid-column: auto; }
   /* Home: the Group cards stack, and the arrows go */
-  .content .screen #groupCards { flex: none; flex-direction: column; overflow: visible; }
-  .content .screen #groupCards > * { flex: none; }
-  .content .screen #groupCards .addcard { min-height: 110px; }
+  .content .screen .cardrow { flex: none; flex-direction: column; overflow: visible; }
+  .content .screen .cardrow > * { flex: none; }
+  .content .screen .cardrow .addcard { min-height: 110px; }
   .content .screen #groupPager { display: none; }
   .content .screen .top { flex-wrap: wrap; }
   /* Rows of things wrap onto the next line */
